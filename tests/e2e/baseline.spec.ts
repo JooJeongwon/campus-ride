@@ -186,7 +186,8 @@ test('driver and rider complete the fixed pickup workflow without GPS sharing', 
     const actualDepartureAt = (tripData as { data: { departureAt: number } }).data.departureAt;
 
     requestCreated = true;
-    await expect(riderPage.getByRole('heading', { name: '내 탑승 요청' })).toBeVisible();
+    // 탑승자 화면은 5초마다 서버 상태를 새로 확인한다. 확인 주기 한 번을 넉넉히 기다린다.
+    await expect(riderPage.getByRole('heading', { name: '내 탑승 요청' })).toBeVisible({ timeout: 12_000 });
     await expect(riderPage.getByRole('heading', { name: 'AI공학관에서 만나요' })).toBeVisible();
     await expect(riderPage.getByText(/실시간 위치를 수집하거나 서로의 좌표를 공유하지 않습니다/)).toBeVisible();
     await expect(riderPage.locator('section[aria-labelledby="active-request-title"]').getByText('탑승 확정', { exact: true })).toBeVisible();
