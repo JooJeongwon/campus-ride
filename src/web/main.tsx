@@ -5,6 +5,11 @@ import { devLoginSchema, driverProfileDecisionSchema, driverProfileSchema, profi
 import { adminRouteCreateSchema, adminRouteUpdateSchema, adminStopSchema } from '../shared/admin';
 import { reportCreateSchema, suspendUserSchema } from '../shared/moderation';
 import { ridePostingCreateSchema } from '../shared/trips';
+import heroArt from './assets/hero.jpg';
+import {
+  Badge, Brand, Icon, ReportForm, RIDER_STEPS, Stepper, affiliationLabel, dateLabel, departmentLabel, okTone,
+  reportStatusLabel, requestStatusLabel, timeLabel, tripStatusLabel, vehicleLabel,
+} from './ui';
 import './style.css';
 
 function seoulDateTimeInput(timestamp: number) {
@@ -66,6 +71,10 @@ function App() {
   const [message, setMessage] = useState('');
   const [consentBusy, setConsentBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [tab, setTab] = useState<'HOME' | 'HISTORY' | 'ME'>('HOME');
+  const [departPreset, setDepartPreset] = useState<5 | 10 | 20 | 'CUSTOM'>(5);
+  const [confirmPostingId, setConfirmPostingId] = useState<string | null>(null);
+  const [postingFilter, setPostingFilter] = useState<string | null>(null);
   const postingIdempotency = useRef<{ body: string; key: string } | null>(null);
   const reportKeys = useRef(new Map<string, string>());
   const commandKeys = useRef(new Map<string, string>());
@@ -626,10 +635,19 @@ function App() {
     : profile?.activeRequest?.originName;
   const desiredDepartureMin = seoulDateTimeInput(Date.now());
   const desiredDepartureMax = seoulDateTimeInput(Date.now() + 30 * 60_000);
+  // 알림은 화면 위에 붙어 있으므로 10초 뒤에 스스로 사라지게 한다.
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(''), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
   useEffect(() => {
     setRidePage('RIDER');
     setRidePosting(null);
     setRidePostingList([]);
+    setTab('HOME');
+    setConfirmPostingId(null);
+    setPostingFilter(null);
   }, [profile?.id]);
   useEffect(() => {
     if (profile?.activeActivity?.role === 'DRIVER') setRidePage('DRIVER');
@@ -749,165 +767,349 @@ function App() {
     const timer = window.setInterval(() => { void poll(); }, 5_000);
     return () => { stopped = true; window.clearInterval(timer); controller.abort(); };
   }, [profile?.activeActivity?.role, profile?.activeActivity?.requestId, profile?.activeTrip?.id, actionBusy]);
-  return <main>
-    <p className="eyebrow">CAMPUS RIDE / LOCAL DEVELOPMENT</p>
-    <h1>함께 올라가는<br />캠퍼스의 시작.</h1>
-    <p>등록된 승차 지점에서 함께 이동할 학생들을 연결하는 동승 서비스입니다.</p>
-    <section aria-labelledby="development-title">
-      <h2 id="development-title">개발 환경 준비 중</h2>
-      <p role="status">{status}</p>
-      <p aria-live="polite">{message}</p>
-      {profile ? <>
-        <h3>{profile.nickname}</h3>
-        <p>학생 확인: {profile.affiliation.status} · 학과: {profile.department.status}</p>
-        {profile.role === 'STUDENT' && <nav className="ride-page-nav" aria-label="동승 이용 화면">
-          <button type="button" aria-pressed={ridePage === 'RIDER'}
-            disabled={hasBlockingActivity && profile.activeActivity?.role === 'DRIVER'} onClick={() => setRidePage('RIDER')}>탑승자 페이지</button>
-          <button type="button" aria-pressed={ridePage === 'DRIVER'}
-            disabled={hasBlockingActivity && profile.activeActivity?.role === 'RIDER'} onClick={() => setRidePage('DRIVER')}>운전자 페이지</button>
+  const stagingTest = import.meta.env.VITE_STAGING_TEST_API_ENABLED === 'true';
+  const student = profile?.role === 'STUDENT';
+  const allConsented = Boolean(profile?.requiredConsents.TERMS.accepted && profile.requiredConsents.PRIVACY.accepted);
+  const selectedRoute = routes.find((route) => route.id === searchRouteId) ?? null;
+  const postingOrigins = [...new Set(ridePostingList.map((posting) => posting.originName))];
+  const visiblePostings = postingFilter && postingOrigins.includes(postingFilter)
+    ? ridePostingList.filter((posting) => posting.originName === postingFilter) : ridePostingList;
+  const confirmPosting = ridePostingList.find((posting) => posting.id === confirmPostingId) ?? null;
+  const tabs = student ? (['HOME', 'HISTORY', 'ME'] as const) : (['HOME', 'ME'] as const);
+  const tabLabel = { HOME: '홈', HISTORY: '이용 내역', ME: '내 정보' } as const;
+
+  const consentSection = profile && <section className="card stack" aria-labelledby="consent-title">
+    <h2 id="consent-title">약관·개인정보 확인</h2>
+    <p className="hint">{stagingTest
+      ? '임시 기술 테스트입니다. Google 계정 식별자·이메일·프로필·요청/운행 기록이 staging D1에 저장되며, 삭제 후 복구 사본에 최대 7일 남을 수 있습니다. 아래 확인은 실제 약관이나 개인정보 처리방침 동의가 아닙니다. 단말 GPS와 실시간 좌표는 수집하지 않습니다.'
+      : '서비스 이용약관 확인과 개인정보 처리방침 확인이 필요합니다. 처리방침 확인은 별도의 개인정보 처리 동의를 대신하지 않습니다. 현재는 단말 GPS를 수집하거나 동승 상대에게 실시간 좌표를 제공하지 않습니다.'}</p>
+    {(['TERMS', 'PRIVACY'] as const).map((kind) => {
+      const policy = profile.requiredConsents[kind];
+      const title = stagingTest
+        ? kind === 'TERMS' ? '임시 테스트 이용 안내' : '임시 테스트 데이터 처리 안내'
+        : kind === 'TERMS' ? '서비스 이용 약관' : '개인정보 처리방침 확인';
+      return <div className="consent-row" key={kind}>
+        <label><input type="checkbox" checked={policy.accepted} disabled={consentBusy}
+          onChange={(event) => void updateConsent(kind, event.currentTarget.checked)} /> {title} ({policy.version})</label>
+        {policy.url ? <a href={policy.url} target="_blank" rel="noreferrer">내용 보기</a>
+          : <p className="hint">{stagingTest
+            ? '임시 기술 검증용 확인이며 실제 서비스 약관·개인정보 처리방침이 아닙니다.'
+            : '로컬 개발용 확인입니다. 실제 약관이나 개인정보 처리 안내가 아니며 합성 계정만 사용합니다.'}</p>}
+      </div>;
+    })}
+  </section>;
+
+  const vehicleForm = profile && <form className="stack" action={(form) => { void updateDriverProfile(form); }}>
+    <p className="hint">차량 정보는 본인과 승인 운영자만 볼 수 있습니다. 등록만으로 승인이 되지 않으며, 승인 차량만 탑승 희망을 선택할 수 있습니다.</p>
+    <label className="field">차량 모델 <input name="vehicleModel" defaultValue={profile.driverProfile?.vehicleModel ?? ''} maxLength={80} required /></label>
+    <label className="field">차량 색상 <input name="vehicleColor" defaultValue={profile.driverProfile?.vehicleColor ?? ''} maxLength={30} required /></label>
+    <label className="field">차량 식별 정보 <input name="vehicleIdentifier" defaultValue={profile.driverProfile?.vehicleIdentifier ?? ''} maxLength={30} required /></label>
+    <label className="field">동승 가능 정원 <select name="passengerCapacity" defaultValue={profile.driverProfile?.passengerCapacity ?? 1}>
+      {[1, 2, 3, 4].map((capacity) => <option key={capacity} value={capacity}>{capacity}명</option>)}
+    </select></label>
+    <button type="submit" className="btn btn-secondary" disabled={!canRegisterDriver}>차량 정보 저장</button>
+  </form>;
+
+  return <div className="app">
+    <header className="topbar">
+      <div className="topbar-inner">
+        <Brand />
+        {profile && <nav className="tabs" aria-label="주요 메뉴">
+          {tabs.map((key) => <button type="button" key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>{tabLabel[key]}</button>)}
         </nav>}
-        {profile.role === 'STUDENT' && <div className="ride-page-intro">
-          <h2>{ridePage === 'RIDER' ? '탑승자 페이지' : '운전자 페이지'}</h2>
-          <p>{ridePage === 'RIDER'
-            ? '승차 지점과 희망 시각을 등록하면 운전자가 선택해 탑승을 확정합니다.'
-            : '승인된 차량으로 탑승 희망을 살펴보고 운행을 선택합니다.'}</p>
-        </div>}
-        <section aria-labelledby="consent-title">
-          <h3 id="consent-title">약관·개인정보 확인</h3>
-          <p>{import.meta.env.VITE_STAGING_TEST_API_ENABLED === 'true'
-            ? '임시 기술 테스트입니다. Google 계정 식별자·이메일·프로필·요청/운행 기록이 staging D1에 저장되며, 삭제 후 복구 사본에 최대 7일 남을 수 있습니다. 아래 확인은 실제 약관이나 개인정보 처리방침 동의가 아닙니다. 단말 GPS와 실시간 좌표는 수집하지 않습니다.'
-            : '서비스 이용약관 확인과 개인정보 처리방침 확인이 필요합니다. 처리방침 확인은 별도의 개인정보 처리 동의를 대신하지 않습니다. 현재는 단말 GPS를 수집하거나 동승 상대에게 실시간 좌표를 제공하지 않습니다.'}</p>
-          {(['TERMS', 'PRIVACY'] as const).map((kind) => {
-            const policy = profile.requiredConsents[kind];
-            const title = import.meta.env.VITE_STAGING_TEST_API_ENABLED === 'true'
-              ? kind === 'TERMS' ? '임시 테스트 이용 안내' : '임시 테스트 데이터 처리 안내'
-              : kind === 'TERMS' ? '서비스 이용 약관' : '개인정보 처리방침 확인';
-            return <div className="consent-row" key={kind}>
-              <label><input type="checkbox" checked={policy.accepted} disabled={consentBusy}
-                onChange={(event) => void updateConsent(kind, event.currentTarget.checked)} /> {title} ({policy.version})</label>
-              {policy.url ? <a href={policy.url} target="_blank" rel="noreferrer">내용 보기</a>
-                : <p>{import.meta.env.VITE_STAGING_TEST_API_ENABLED === 'true'
-                  ? '임시 기술 검증용 확인이며 실제 서비스 약관·개인정보 처리방침이 아닙니다.'
-                  : '로컬 개발용 확인입니다. 실제 약관이나 개인정보 처리 안내가 아니며 합성 계정만 사용합니다.'}</p>}
-            </div>;
-          })}
-        </section>
-        <form action={(form) => { void updateProfile(form); }}>
-          <label>닉네임 <input name="nickname" defaultValue={profile.nickname} maxLength={30} required /></label>
-          <label>성별 선택 <select name="gender" defaultValue={profile.gender}><option value="UNDISCLOSED">미공개</option><option value="MAN">남성</option><option value="WOMAN">여성</option><option value="NON_BINARY">논바이너리</option></select></label>
-          <button type="submit" disabled={!canUseProfile}>프로필 저장</button>
-        </form>
-        {profile.affiliation.status !== 'VERIFIED' && <button type="button" disabled={!canUseProfile} onClick={() => void requestVerification()}>학생 확인 요청</button>}
-        {ridePage === 'DRIVER' && profile.driverProfile && <p>차량 확인: {profile.driverProfile.verificationStatus}
-          {profile.driverProfile.verifiedUntil ? ` · 유효기간 ${new Date(profile.driverProfile.verifiedUntil).toLocaleDateString('ko-KR')}` : ''}</p>}
-        {ridePage === 'DRIVER' && profile.activeTrip && <section aria-labelledby="active-trip-title">
-          <h3 id="active-trip-title">내 운행</h3>
-          <p>{profile.activeTrip.originName} → {profile.activeTrip.destinationName}</p>
-          <p>출발 {new Date(profile.activeTrip.departureAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} · 남은 좌석 {profile.activeTrip.remainingSeats}석</p>
-          <p>상태: {profile.activeTrip.status}</p>
-          <p>운행 ID <code>{profile.activeTrip.id}</code></p>
-          <button type="button" onClick={() => void navigator.clipboard.writeText(profile.activeTrip!.id)
-            .then(() => setMessage('운행 ID를 복사했습니다.')).catch(() => setMessage('운행 ID를 직접 복사해 주세요.'))}>운행 ID 복사</button>
-          {profile.activeTrip.status === 'OPEN' && <div className="actions">
-            <button type="button" disabled={actionBusy || Date.now() < profile.activeTrip.departureAt
-              || !tripRequests.some((item) => item.status === 'BOARDED')
-              || tripRequests.some((item) => item.status === 'ACCEPTED')}
-              onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/start`, { expectedVersion: profile.activeTrip!.version }, '운행을 시작했습니다.')}>출발</button>
-            <button type="button" disabled={actionBusy || tripRequests.some((item) => item.status === 'BOARDED')}
-              onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/cancel`, { expectedVersion: profile.activeTrip!.version, reasonCode: 'DRIVER_CANCEL' }, '운행을 취소했습니다.')}>운행 취소</button>
-            {tripRequests.some((item) => item.status === 'BOARDED') && <button type="button" disabled={actionBusy}
-              onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/abort`, { expectedVersion: profile.activeTrip!.version, reasonCode: 'DRIVER_ABORT' }, '운행을 중단했습니다. 탑승자와 안전을 확인해 주세요.')}>운행 중단</button>}
+        {student && <nav className="role-switch" aria-label="동승 이용 화면">
+          <button type="button" aria-label="탑승자 페이지" aria-pressed={ridePage === 'RIDER'}
+            disabled={hasBlockingActivity && profile?.activeActivity?.role === 'DRIVER'} onClick={() => { setRidePage('RIDER'); setTab('HOME'); }}>탑승자</button>
+          <button type="button" aria-label="운전자 페이지" aria-pressed={ridePage === 'DRIVER'}
+            disabled={hasBlockingActivity && profile?.activeActivity?.role === 'RIDER'} onClick={() => { setRidePage('DRIVER'); setTab('HOME'); }}>운전자</button>
+        </nav>}
+        {profile && <span className="me-chip"><span className="avatar avatar-sm" aria-hidden="true">{profile.nickname.slice(0, 1)}</span>{profile.nickname}</span>}
+      </div>
+    </header>
+    <main>
+      <p className={message ? 'toast' : 'toast toast-empty'} aria-live="polite">{message}</p>
+
+      {!profile && <section className="landing">
+        <div className="stack">
+          <p className="eyebrow">가천대 글로벌캠퍼스 · 무료 동승</p>
+          <h1 className="display">함께 올라가는<br />캠퍼스의 시작.</h1>
+          <p className="lead">등록된 승차 지점에서 함께 이동할 학생들을 연결하는 동승 서비스입니다.</p>
+          <a className="btn btn-primary btn-lg" href="/api/v1/auth/google/start">학교 Google 로그인</a>
+          <p className="hint">{import.meta.env.DEV
+            ? '학교 정보가 확인되지 않아 원격 Google 로그인을 사용할 수 없습니다. 로컬 개발은 준비된 합성 계정만 제공합니다.'
+            : stagingTest
+              ? '임시 staging 테스트 중입니다. Google 계정 확인 후 지정된 두 계정만 앱 API를 사용할 수 있습니다.'
+              : import.meta.env.VITE_STAGING_AUTH_TEST_ONLY === 'true'
+                ? '현재 staging은 학교 Google 계정 확인 전용입니다. 로그인 결과만 보여주며 앱 계정·세션은 만들지 않고 나머지 API는 닫혀 있습니다.'
+                : '학교 Google 계정으로 로그인합니다. 현재 이메일 도메인과 Google Workspace 조직을 함께 확인합니다.'}</p>
+          {import.meta.env.DEV && <div className="card stack">
+            <h2>로컬 개발용 합성 계정</h2>
+            <div className="actions">
+              <button type="button" onClick={() => void login('driver')}>가상 운전자</button>
+              <button type="button" onClick={() => void login('rider')}>가상 탑승자</button>
+              <button type="button" onClick={() => void login('pending')}>확인 대기 계정</button>
+              <button type="button" onClick={() => void login('admin')}>가상 운영자</button>
+            </div>
           </div>}
-          {profile.activeTrip.status === 'OPEN' && Date.now() < profile.activeTrip.departureAt
-            && <p>출발 예정 시각이 되고 탑승 확인이 끝나면 출발할 수 있습니다.</p>}
-          {profile.activeTrip.status === 'IN_PROGRESS' && <div className="actions">
-            <button type="button" disabled={actionBusy}
-              onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/complete`, { expectedVersion: profile.activeTrip!.version }, '운행을 완료했습니다.')}>운행 완료</button>
-            <button type="button" disabled={actionBusy}
-              onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/abort`, { expectedVersion: profile.activeTrip!.version, reasonCode: 'DRIVER_ABORT' }, '운행을 중단했습니다. 탑승자와 안전을 확인해 주세요.')}>운행 중단</button>
-          </div>}
-          {['OPEN', 'IN_PROGRESS'].includes(profile.activeTrip.status) && <div aria-live="polite">
-            <h4>확정된 탑승자</h4>
-            {tripRequests.length ? <ul>{tripRequests.map((request) => <li key={request.id}>
-              <p>{request.riderNickname} · {request.status} · 희망 출발 {new Date(request.desiredDepartureAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' })}
-                {request.sameDepartment ? ' · 같은 학과' : ''} · 출발 시각 조건 일치</p>
-              {request.status === 'REQUESTED' && !request.conditionsCompatible &&
-                <p role="status">현재 동승자의 성별 조건과 맞지 않아 수락할 수 없습니다.</p>}
-              {request.status === 'REQUESTED' && <div className="actions">
-                <button type="button" disabled={actionBusy || !request.conditionsCompatible} onClick={() => void mutate(`/api/v1/requests/${request.id}/accept`, { expectedVersion: request.version }, '탑승 요청을 수락했습니다.')}>수락</button>
-                <button type="button" disabled={actionBusy} onClick={() => void mutate(`/api/v1/requests/${request.id}/reject`, { expectedVersion: request.version }, '탑승 요청을 거절했습니다.')}>거절</button>
-              </div>}
-              <button type="button" disabled={actionBusy} onClick={() => void blockUser(request.riderId, request.riderNickname)}>이 사용자 차단</button>
-              {request.status === 'ACCEPTED' && <>
-                <form onSubmit={(event) => {
-                  event.preventDefault();
-                  const code = new FormData(event.currentTarget).get('code');
-                  void boardRequest(request.id, request.version, String(code ?? ''));
-                }}>
-                  <label>{request.riderNickname}의 탑승 코드 <input name="code" inputMode="numeric" autoComplete="off" minLength={6} maxLength={6} pattern="[0-9]{6}" required /></label>
-                  <button type="submit" disabled={actionBusy}>탑승 확인</button>
-                </form>
-                {Date.now() >= profile.activeTrip!.departureAt + 180_000 && <button type="button" disabled={actionBusy}
-                  onClick={() => void mutate(`/api/v1/requests/${request.id}/no-show`, { expectedVersion: request.version }, '미탑승으로 처리했습니다.')}>노쇼 처리</button>}
-                {Date.now() < profile.activeTrip!.departureAt && <button type="button" disabled={actionBusy}
-                  onClick={() => void mutate(`/api/v1/requests/${request.id}/cancel`, { expectedVersion: request.version, reasonCode: 'DRIVER_CANCEL' }, '확정 요청을 취소했습니다.')}>확정 취소</button>}
-              </>}
-              <details>
-                <summary>이 요청 신고</summary>
-                <form onSubmit={(event) => { event.preventDefault(); void submitReport(request.id, new FormData(event.currentTarget)); }}>
-                  <label>신고 유형 <input name="category" maxLength={50} required /></label>
-                  <label>내용 <textarea name="description" maxLength={2000} required /></label>
-                  <button type="submit" disabled={actionBusy}>신고 접수</button>
-                </form>
-              </details>
-            </li>)}</ul> : <p>아직 요청이 없습니다.</p>}
-          </div>}
+        </div>
+        <img className="hero-art" src={heroArt} alt="" />
+      </section>}
+
+      {profile && tab === 'HOME' && <>
+        {!allConsented && <>
+          <div className="stack">
+            <h1>시작하기 전에 확인해 주세요</h1>
+            <p className="lead">두 항목을 확인하면 동승을 이용할 수 있어요.</p>
+          </div>
+          {consentSection}
+        </>}
+
+        {student && profile.affiliation.status !== 'VERIFIED' && <section className="card stack" aria-labelledby="verify-title">
+          <div className="title-row"><h2 id="verify-title">학생 확인이 필요해요</h2><Badge>{affiliationLabel(profile.affiliation.status)}</Badge></div>
+          <p className="hint">운영자가 학생 확인을 승인하면 탑승 희망을 올리거나 운전자로 참여할 수 있어요.</p>
+          <button type="button" className="btn btn-secondary" disabled={!canUseProfile} onClick={() => void requestVerification()}>학생 확인 요청</button>
         </section>}
-        {ridePage === 'RIDER' && profile.activeRequest && <section aria-labelledby="active-request-title">
-          <h3 id="active-request-title">내 탑승 요청</h3>
-          <p>{profile.activeRequest.driverNickname} · {profile.activeRequest.originName} → {profile.activeRequest.destinationName}</p>
-          <p>희망 출발 {new Date(profile.activeRequest.desiredDepartureAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} · 상태 {profile.activeRequest.status}</p>
-          <h4>동승 상대</h4>
-          {activePeers.length ? <ul>{activePeers.map((peer) => <li key={peer.userId}>
-            {peer.nickname} · {peer.role === 'DRIVER' ? '운전자' : '탑승자'}{' '}
-            <button type="button" disabled={actionBusy} onClick={() => void blockUser(peer.userId, peer.nickname)}>차단</button>
-          </li>)}</ul> : <p>현재 확인된 다른 동승 상대가 없습니다.</p>}
-          {profile.activeRequest.status === 'ACCEPTED' && <>
-            <button type="button" disabled={actionBusy} onClick={() => void issueBoardingCode(profile.activeRequest!.id)}>탑승 코드 발급</button>
-            {boardingCodes[profile.activeRequest.id] && <p>탑승 코드 <strong>{boardingCodes[profile.activeRequest.id].code}</strong> · 만료 {new Date(boardingCodes[profile.activeRequest.id].expiresAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' })}</p>}
-          </>}
-          {['REQUESTED', 'ACCEPTED'].includes(profile.activeRequest.status) && <button type="button" disabled={actionBusy}
+
+        {student && ridePage === 'RIDER' && profile.activeRequest && <section className="stack" aria-labelledby="active-request-title">
+          <div className="title-row">
+            <h1 id="active-request-title">내 탑승 요청</h1>
+            <Badge tone={profile.activeRequest.status === 'REQUESTED' ? 'neutral' : 'success'}>{requestStatusLabel(profile.activeRequest.status)}</Badge>
+          </div>
+          <Stepper steps={RIDER_STEPS} current={profile.activeRequest.status === 'BOARDED' ? 3 : profile.activeRequest.status === 'ACCEPTED' ? 2 : 1} />
+          {profile.activeRequest.status === 'REQUESTED' && <div className="card stack">
+            <h2>운전자의 수락을 기다리는 중이에요</h2>
+            <p className="hint">수락되면 탑승 코드를 발급할 수 있어요.</p>
+          </div>}
+          {profile.activeRequest.status === 'ACCEPTED' && <div className="card code-card">
+            {boardingCodes[profile.activeRequest.id] ? <>
+              <p className="hint">운전자에게 보여 주세요</p>
+              <strong className="code" aria-label="탑승 코드">{boardingCodes[profile.activeRequest.id].code}</strong>
+              <p className="hint">{timeLabel(boardingCodes[profile.activeRequest.id].expiresAt)}까지 유효 ·{' '}
+                <button type="button" className="link" disabled={actionBusy} onClick={() => void issueBoardingCode(profile.activeRequest!.id)}>다시 발급</button></p>
+            </> : <>
+              <p>승차 지점에서 운전자를 만나면 탑승 코드를 보여 주세요.</p>
+              <button type="button" className="btn btn-primary btn-lg" disabled={actionBusy} onClick={() => void issueBoardingCode(profile.activeRequest!.id)}>탑승 코드 발급</button>
+            </>}
+          </div>}
+          {profile.activeRequest.status === 'BOARDED' && <div className="card stack">
+            <h2>탑승이 확인됐어요</h2>
+            <p className="hint">{profile.activeRequest.tripStatus === 'IN_PROGRESS' ? '운행 중이에요. 도착하면 운전자가 완료 처리해요.' : '운전자가 곧 출발해요.'}</p>
+          </div>}
+          <div className="card stack">
+            <div className="info-row"><Icon name="pin" /><span>{profile.activeRequest.originName} → {profile.activeRequest.destinationName}</span></div>
+            <div className="info-row"><Icon name="clock" /><span>{timeLabel(profile.activeRequest.desiredDepartureAt)} 출발 희망</span></div>
+          </div>
+          <div className="card stack">
+            <h2>동승 상대</h2>
+            <ul className="plain-list">
+              <li className="person-row"><span className="avatar" aria-hidden="true">{profile.activeRequest.driverNickname.slice(0, 1)}</span>
+                <span className="grow">{profile.activeRequest.driverNickname} <Badge>운전자</Badge></span>
+                <button type="button" className="btn btn-text" disabled={actionBusy}
+                  onClick={() => void blockUser(profile.activeRequest!.driverId, profile.activeRequest!.driverNickname)}>운전자 차단</button></li>
+              {activePeers.filter((peer) => peer.userId !== profile.activeRequest!.driverId).map((peer) => <li className="person-row" key={peer.userId}>
+                <span className="avatar" aria-hidden="true">{peer.nickname.slice(0, 1)}</span>
+                <span className="grow">{peer.nickname} <Badge>{peer.role === 'DRIVER' ? '운전자' : '탑승자'}</Badge></span>
+                <button type="button" className="btn btn-text" disabled={actionBusy} onClick={() => void blockUser(peer.userId, peer.nickname)}>차단</button>
+              </li>)}
+            </ul>
+            <ReportForm label="운전자 신고" busy={actionBusy} onSubmit={(form) => void submitReport(profile.activeRequest!.id, form)} />
+          </div>
+          {['REQUESTED', 'ACCEPTED'].includes(profile.activeRequest.status) && <button type="button" className="btn btn-danger-text" disabled={actionBusy}
             onClick={() => void mutate(`/api/v1/requests/${profile.activeRequest!.id}/cancel`, { expectedVersion: profile.activeRequest!.version, reasonCode: 'RIDER_CANCEL' }, '탑승 요청을 취소했습니다.')}>요청 취소</button>}
-          <details>
-            <summary>운전자 신고</summary>
-            <form onSubmit={(event) => { event.preventDefault(); void submitReport(profile.activeRequest!.id, new FormData(event.currentTarget)); }}>
-              <label>신고 유형 <input name="category" maxLength={50} required /></label>
-              <label>내용 <textarea name="description" maxLength={2000} required /></label>
-              <button type="submit" disabled={actionBusy}>신고 접수</button>
-            </form>
-          </details>
-          <button type="button" disabled={actionBusy}
-            onClick={() => void blockUser(profile.activeRequest!.driverId, profile.activeRequest!.driverNickname)}>운전자 차단</button>
         </section>}
-        {profile.role === 'STUDENT' && reportableRequests.length > 0 && <section aria-labelledby="reportable-requests-title">
-          <h3 id="reportable-requests-title">최근 신고 가능한 동승 관계</h3>
-          <ul>{reportableRequests.map((item) => <li key={item.requestId}>
-            <p>{item.otherNickname} · 요청 {item.requestStatus} · 운행 {item.tripStatus}</p>
-            <button type="button" disabled={actionBusy} onClick={() => void blockUser(item.otherUserId, item.otherNickname)}>이 사용자 차단</button>
-            <details>
-              <summary>이 관계 신고</summary>
-              <form onSubmit={(event) => { event.preventDefault(); void submitReport(item.requestId, new FormData(event.currentTarget)); }}>
-                <label>신고 유형 <input name="category" maxLength={50} required /></label>
-                <label>내용 <textarea name="description" maxLength={2000} required /></label>
-                <button type="submit" disabled={actionBusy}>신고 접수</button>
-              </form>
+
+        {student && ridePage === 'RIDER' && ridePosting && <section className="stack" aria-labelledby="ride-posting-title">
+          <Stepper steps={RIDER_STEPS} current={1} />
+          <div className="stack">
+            <h1 id="ride-posting-title">운전자를 기다리는 중이에요</h1>
+            <p className="lead">{timeLabel(ridePosting.desiredDepartureAt)}까지 운전자가 선택하면 탑승이 확정돼요.</p>
+          </div>
+          <div className="card stack">
+            <div className="info-row"><Icon name="pin" /><span>{ridePosting.originName} → {ridePosting.destinationName}</span></div>
+            <div className="info-row"><Icon name="clock" /><span>{timeLabel(ridePosting.desiredDepartureAt)} 출발 희망</span></div>
+          </div>
+          <p className="note"><Icon name="shield" /><span>확정되면 탑승 코드가 열려요. 실시간 위치는 수집하지 않아요.</span></p>
+          <button type="button" className="btn btn-danger-text" disabled={actionBusy} onClick={() => void cancelRidePosting(ridePosting)}>탑승 희망 취소</button>
+        </section>}
+
+        {student && ridePage === 'RIDER' && canPostRide && <section className="split" aria-labelledby="request-ride-title">
+          <form className="stack" onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            if (departPreset !== 'CUSTOM') form.set('desiredDepartureAt', seoulDateTimeInput(Date.now() + departPreset * 60_000));
+            void createRidePosting(form);
+          }}>
+            <div className="stack">
+              <p className="eyebrow">가천대 글로벌캠퍼스 · 무료 동승</p>
+              <h1 id="request-ride-title" className="display">어디서 탈까요?</h1>
+              <p className="lead">승차 지점과 희망 시각을 올리면 승인된 운전자가 선택해 탑승을 확정해요.</p>
+            </div>
+            <img className="hero-art narrow-only" src={heroArt} alt="" />
+            <fieldset className="options">
+              <legend>승차 지점</legend>
+              {routes.map((route) => <label className="option" key={route.id}>
+                <input type="radio" name="routeId" value={route.id} checked={searchRouteId === route.id} onChange={() => setSearchRouteId(route.id)} required />
+                <span className="option-text"><span className="option-title">{route.originName}</span><span className="hint">{route.destinationName}까지</span></span>
+              </label>)}
+              {!routes.length && <p className="hint">등록할 수 있는 노선이 없습니다.</p>}
+            </fieldset>
+            <fieldset className="chips">
+              <legend>출발 시각</legend>
+              {([5, 10, 20] as const).map((minutes) => <label className="chip" key={minutes}>
+                <input type="radio" name="departPreset" value={minutes} checked={departPreset === minutes} onChange={() => setDepartPreset(minutes)} />{minutes}분 뒤
+              </label>)}
+              <label className="chip"><input type="radio" name="departPreset" value="CUSTOM" checked={departPreset === 'CUSTOM'} onChange={() => setDepartPreset('CUSTOM')} />직접 입력</label>
+            </fieldset>
+            {departPreset === 'CUSTOM' && <label className="field">희망 출발 시각 (한국 시간) <input name="desiredDepartureAt" type="datetime-local"
+              min={desiredDepartureMin} max={desiredDepartureMax} defaultValue={seoulDateTimeInput(Date.now() + 5 * 60_000)} required /></label>}
+            <fieldset className="chips">
+              <legend>동승 조건</legend>
+              <label className="chip"><input type="radio" name="genderFilter" value="ANY" defaultChecked />제한 없음</label>
+              {profile.gender !== 'UNDISCLOSED' && <>
+                <label className="chip"><input type="radio" name="genderFilter" value="SAME_AS_ME" />나와 같은 성별</label>
+                <label className="chip"><input type="radio" name="genderFilter" value="MAN" />남성</label>
+                <label className="chip"><input type="radio" name="genderFilter" value="WOMAN" />여성</label>
+              </>}
+            </fieldset>
+            <label className="switch-row"><span>같은 학과 우선</span><input name="preferSameDepartment" type="checkbox" className="switch" /></label>
+            <div className="sticky-cta">
+              {selectedRoute && <p className="hint">{selectedRoute.originName} → {selectedRoute.destinationName} · {departPreset === 'CUSTOM' ? '직접 입력한 시각' : `${departPreset}분 뒤 출발`}</p>}
+              <button type="submit" className="btn btn-primary btn-lg" disabled={postingBusy || !routes.length}>탑승 희망 올리기</button>
+            </div>
+          </form>
+          <aside className="stack wide-only">
+            <img className="hero-art" src={heroArt} alt="" />
+            <div className="card stack">
+              <h2>이렇게 진행돼요</h2>
+              <ol className="how">
+                <li><span className="how-title">탑승 희망 올리기</span><span className="hint">승차 지점과 희망 시각을 골라요.</span></li>
+                <li><span className="how-title">운전자 선택</span><span className="hint">승인된 운전자가 선택하면 탑승이 확정돼요.</span></li>
+                <li><span className="how-title">탑승 코드 확인</span><span className="hint">승차 지점에서 6자리 코드를 보여 줘요.</span></li>
+                <li><span className="how-title">도착</span><span className="hint">운전자가 운행을 완료 처리해요.</span></li>
+              </ol>
+            </div>
+            <p className="note"><Icon name="shield" /><span>실시간 위치는 수집하지 않아요. 정해진 승차 지점에서 만나요.</span></p>
+          </aside>
+        </section>}
+
+        {student && ridePage === 'DRIVER' && <div className={profile.activeTrip ? 'split' : 'stack'}>
+          <section className="stack" aria-labelledby="ride-postings-list-title">
+            <div className="stack">
+              {profile.driverProfile && <p><Badge tone={okTone(profile.driverProfile.verificationStatus)}>{vehicleLabel(profile.driverProfile.verificationStatus)}
+                {profile.driverProfile.verifiedUntil ? ` · ${dateLabel(profile.driverProfile.verifiedUntil)}까지` : ''}</Badge></p>}
+              <h1 id="ride-postings-list-title" className="display">누구를 태울까요?</h1>
+              {!driverVerified && <p className="lead">차량 등록과 운영자 승인이 완료되면 탑승 희망을 볼 수 있습니다.</p>}
+              {driverVerified && !canSelectPosting && profile.activeActivity?.role === 'RIDER'
+                && <p className="lead">탑승자 활동이 끝난 뒤 탑승 희망을 선택할 수 있습니다.</p>}
+              {driverVerified && canSelectPosting && ridePostingList.length > 0 && <p className="lead">기다리는 학생 {ridePostingList.length}명 · 자동으로 새로 확인해요</p>}
+            </div>
+            {!driverVerified && profile.affiliation.status === 'VERIFIED' && <div className="card stack">
+              <h2>운전자 차량 등록</h2>
+              {vehicleForm}
+            </div>}
+            {driverVerified && canSelectPosting && postingOrigins.length > 1 && <div className="chips" role="group" aria-label="승차 지점으로 걸러 보기">
+              <button type="button" className="chip" aria-pressed={!postingFilter} onClick={() => setPostingFilter(null)}>전체</button>
+              {postingOrigins.map((origin) => <button type="button" className="chip" key={origin} aria-pressed={postingFilter === origin} onClick={() => setPostingFilter(origin)}>{origin}</button>)}
+            </div>}
+            {driverVerified && canSelectPosting && visiblePostings.length > 0
+              ? <ul className="wish-list" aria-label="탑승 희망 목록">{visiblePostings.map((posting) => <li className="wish" key={posting.id}>
+                <span className="wish-time">{timeLabel(posting.desiredDepartureAt)}</span>
+                <span className="wish-text">
+                  <span className="option-title"><Icon name="pin" size={16} />{posting.originName}</span>
+                  <span className="hint">{posting.destinationName}까지 · {posting.riderNickname} {posting.sameDepartment && <Badge tone="coral">같은 학과</Badge>}</span>
+                  {!posting.conditionsCompatible && <span className="hint danger" role="status">현재 운행 구성원의 성별 조건과 맞지 않습니다.</span>}
+                </span>
+                <button type="button" className="btn btn-primary" disabled={actionBusy || !posting.conditionsCompatible || !canSelectPosting}
+                  onClick={() => setConfirmPostingId(posting.id)}>태우기</button>
+              </li>)}</ul>
+              : driverVerified && canSelectPosting && <p className="empty" role="status">선택할 수 있는 탑승 희망이 없습니다.</p>}
+          </section>
+
+          {profile.activeTrip && <section className="card stack panel" aria-labelledby="active-trip-title">
+            <div className="title-row"><h2 id="active-trip-title">내 운행</h2><Badge tone="coral">{tripStatusLabel(profile.activeTrip.status)}</Badge></div>
+            <div className="inset">
+              <p className="option-title">{profile.activeTrip.originName} → {profile.activeTrip.destinationName}</p>
+              <p className="hint">{timeLabel(profile.activeTrip.departureAt)} 출발 · 남은 좌석 {profile.activeTrip.remainingSeats}석</p>
+            </div>
+            {['OPEN', 'IN_PROGRESS'].includes(profile.activeTrip.status) && <div className="stack" aria-live="polite">
+              <h3>탑승자</h3>
+              {tripRequests.length ? <ul className="plain-list">{tripRequests.map((request) => <li className="rider stack" key={request.id}>
+                <div className="title-row">
+                  <span className="option-title">{request.riderNickname}</span>
+                  <span className="badges">{request.sameDepartment && <Badge tone="coral">같은 학과</Badge>}<Badge tone={request.status === 'BOARDED' ? 'success' : 'neutral'}>{requestStatusLabel(request.status)}</Badge></span>
+                </div>
+                <p className="hint">{timeLabel(request.desiredDepartureAt)} 출발 희망</p>
+                {request.status === 'REQUESTED' && !request.conditionsCompatible &&
+                  <p className="hint danger" role="status">현재 동승자의 성별 조건과 맞지 않아 수락할 수 없습니다.</p>}
+                {request.status === 'REQUESTED' && <div className="actions">
+                  <button type="button" className="btn btn-primary" disabled={actionBusy || !request.conditionsCompatible} onClick={() => void mutate(`/api/v1/requests/${request.id}/accept`, { expectedVersion: request.version }, '탑승 요청을 수락했습니다.')}>수락</button>
+                  <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={() => void mutate(`/api/v1/requests/${request.id}/reject`, { expectedVersion: request.version }, '탑승 요청을 거절했습니다.')}>거절</button>
+                </div>}
+                {request.status === 'ACCEPTED' && <>
+                  <form className="stack" onSubmit={(event) => {
+                    event.preventDefault();
+                    const code = new FormData(event.currentTarget).get('code');
+                    void boardRequest(request.id, request.version, String(code ?? ''));
+                  }}>
+                    <label className="field">{request.riderNickname}의 탑승 코드
+                      <input name="code" className="code-input" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6} pattern="[0-9]{6}" placeholder="000000" required /></label>
+                    <button type="submit" className="btn btn-secondary" disabled={actionBusy}>탑승 확인</button>
+                  </form>
+                </>}
+                <div className="actions">
+                  {request.status === 'ACCEPTED' && Date.now() >= profile.activeTrip!.departureAt + 180_000 && <button type="button" className="btn btn-text" disabled={actionBusy}
+                    onClick={() => void mutate(`/api/v1/requests/${request.id}/no-show`, { expectedVersion: request.version }, '미탑승으로 처리했습니다.')}>노쇼 처리</button>}
+                  {request.status === 'ACCEPTED' && Date.now() < profile.activeTrip!.departureAt && <button type="button" className="btn btn-text" disabled={actionBusy}
+                    onClick={() => void mutate(`/api/v1/requests/${request.id}/cancel`, { expectedVersion: request.version, reasonCode: 'DRIVER_CANCEL' }, '확정 요청을 취소했습니다.')}>확정 취소</button>}
+                  <button type="button" className="btn btn-text" disabled={actionBusy} onClick={() => void blockUser(request.riderId, request.riderNickname)}>이 사용자 차단</button>
+                </div>
+                <ReportForm label="이 요청 신고" busy={actionBusy} onSubmit={(form) => void submitReport(request.id, form)} />
+              </li>)}</ul> : <p className="hint">아직 요청이 없습니다.</p>}
+            </div>}
+            {profile.activeTrip.status === 'OPEN' && <div className="stack">
+              <button type="button" className="btn btn-primary btn-lg" disabled={actionBusy || Date.now() < profile.activeTrip.departureAt
+                || !tripRequests.some((item) => item.status === 'BOARDED')
+                || tripRequests.some((item) => item.status === 'ACCEPTED')}
+                onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/start`, { expectedVersion: profile.activeTrip!.version }, '운행을 시작했습니다.')}>출발</button>
+              {Date.now() < profile.activeTrip.departureAt
+                ? <p className="hint center">출발 예정 시각이 되고 탑승 확인이 끝나면 출발할 수 있습니다.</p>
+                : !tripRequests.some((item) => item.status === 'BOARDED') && <p className="hint center">탑승 확인이 끝나면 출발할 수 있어요.</p>}
+              <div className="actions center">
+                <button type="button" className="btn btn-danger-text" disabled={actionBusy || tripRequests.some((item) => item.status === 'BOARDED')}
+                  onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/cancel`, { expectedVersion: profile.activeTrip!.version, reasonCode: 'DRIVER_CANCEL' }, '운행을 취소했습니다.')}>운행 취소</button>
+                {tripRequests.some((item) => item.status === 'BOARDED') && <button type="button" className="btn btn-danger-text" disabled={actionBusy}
+                  onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/abort`, { expectedVersion: profile.activeTrip!.version, reasonCode: 'DRIVER_ABORT' }, '운행을 중단했습니다. 탑승자와 안전을 확인해 주세요.')}>운행 중단</button>}
+              </div>
+            </div>}
+            {profile.activeTrip.status === 'IN_PROGRESS' && <div className="stack">
+              <button type="button" className="btn btn-primary btn-lg" disabled={actionBusy}
+                onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/complete`, { expectedVersion: profile.activeTrip!.version }, '운행을 완료했습니다.')}>운행 완료</button>
+              <div className="actions center">
+                <button type="button" className="btn btn-danger-text" disabled={actionBusy}
+                  onClick={() => void mutate(`/api/v1/trips/${profile.activeTrip!.id}/abort`, { expectedVersion: profile.activeTrip!.version, reasonCode: 'DRIVER_ABORT' }, '운행을 중단했습니다. 탑승자와 안전을 확인해 주세요.')}>운행 중단</button>
+              </div>
+            </div>}
+            <details className="trip-id">
+              <summary>운행 번호</summary>
+              <p><code>{profile.activeTrip.id}</code></p>
+              <button type="button" className="btn btn-text" onClick={() => void navigator.clipboard.writeText(profile.activeTrip!.id)
+                .then(() => setMessage('운행 ID를 복사했습니다.')).catch(() => setMessage('운행 ID를 직접 복사해 주세요.'))}>운행 ID 복사</button>
             </details>
-          </li>)}</ul>
+          </section>}
+        </div>}
+
+        {student && waitingPoint && profile.activeActivity?.role === (ridePage === 'DRIVER' ? 'DRIVER' : 'RIDER') && <section className="card meet" aria-labelledby="waiting-point-title">
+          <span className="meet-icon"><Icon name="pin" size={22} /></span>
+          <div className="stack">
+            <h2 id="waiting-point-title">{waitingPoint}에서 만나요</h2>
+            <p className="hint">실시간 위치를 수집하거나 서로의 좌표를 공유하지 않습니다. 운전자와 탑승자는 이 승차 지점에서 만나고, 현장에서 탑승 코드를 확인합니다. 앱은 도착 여부를 추적하거나 자동으로 판정하지 않습니다.</p>
+          </div>
         </section>}
-        {profile.role === 'ADMIN' && <section aria-labelledby="admin-reports-title">
-          <h3 id="admin-reports-title">신고 처리</h3>
-          {adminReports.length ? <ul>{adminReports.map((report) => <li key={report.id}>
-            <p>{report.reporterNickname} → {report.reportedNickname} · {report.category} · {report.status}</p>
+
+        {profile.role === 'ADMIN' && <section className="card stack" aria-labelledby="admin-reports-title">
+          <h2 id="admin-reports-title">신고 처리</h2>
+          {adminReports.length ? <ul className="plain-list">{adminReports.map((report) => <li key={report.id}>
+            <p>{report.reporterNickname} → {report.reportedNickname} · {report.category} · {reportStatusLabel(report.status)}</p>
             <p>{report.description}</p>
             <p>운행 {report.tripId} · 요청 {report.requestId}</p>
             {report.reportedRole === 'STUDENT' && report.reportedAccountStatus === 'ACTIVE' &&
@@ -921,59 +1123,59 @@ function App() {
         </section>}
         {profile.role === 'ADMIN' && <>
           {adminReviewError && <p role="status">{adminReviewError}</p>}
-          <section aria-labelledby="admin-catalog-title">
-            <h3 id="admin-catalog-title">승차 지점과 노선 관리</h3>
+          <section className="card stack" aria-labelledby="admin-catalog-title">
+            <h2 id="admin-catalog-title">승차 지점과 노선 관리</h2>
             <p>확인된 학교 지점명과 좌표를 입력해 주세요. 실제 위치는 운영자가 확인해 입력하며 임시값은 활성화하지 마세요. 진행 중인 운행이 연결된 지점·노선은 변경할 수 없습니다.</p>
             {adminCatalogError && <p role="status">{adminCatalogError}</p>}
-            <h4>지점 추가</h4>
-            <form onSubmit={(event) => { event.preventDefault(); void saveAdminStop(null, new FormData(event.currentTarget)); }}>
-              <label>지점 이름 <input name="name" maxLength={80} required /></label>
-              <label>종류 <select name="kind" defaultValue="GATE"><option value="GATE">승차 지점</option><option value="DESTINATION">목적지</option></select></label>
-              <label>위도 <input name="lat" type="number" min={-90} max={90} step="any" required /></label>
-              <label>경도 <input name="lng" type="number" min={-180} max={180} step="any" required /></label>
-              <label><input name="active" type="checkbox" defaultChecked /> 활성화</label>
+            <h3>지점 추가</h3>
+            <form className="stack" onSubmit={(event) => { event.preventDefault(); void saveAdminStop(null, new FormData(event.currentTarget)); }}>
+              <label className="field">지점 이름 <input name="name" maxLength={80} required /></label>
+              <label className="field">종류 <select name="kind" defaultValue="GATE"><option value="GATE">승차 지점</option><option value="DESTINATION">목적지</option></select></label>
+              <label className="field">위도 <input name="lat" type="number" min={-90} max={90} step="any" required /></label>
+              <label className="field">경도 <input name="lng" type="number" min={-180} max={180} step="any" required /></label>
+              <label className="check"><input name="active" type="checkbox" defaultChecked /> 활성화</label>
               <button type="submit" disabled={actionBusy}>지점 추가</button>
             </form>
-            <h4>등록 지점</h4>
-            {adminStops.length ? <ul>{adminStops.map((stop) => <li key={stop.id}>
-              <form onSubmit={(event) => { event.preventDefault(); void saveAdminStop(stop.id, new FormData(event.currentTarget)); }}>
-                <label>지점 이름 <input name="name" defaultValue={stop.name} maxLength={80} required /></label>
-                <label>종류 <select name="kind" defaultValue={stop.kind}><option value="GATE">승차 지점</option><option value="DESTINATION">목적지</option></select></label>
-                <label>위도 <input name="lat" type="number" min={-90} max={90} step="any" defaultValue={stop.lat} required /></label>
-                <label>경도 <input name="lng" type="number" min={-180} max={180} step="any" defaultValue={stop.lng} required /></label>
-                <label><input name="active" type="checkbox" defaultChecked={stop.active === 1} /> 활성화</label>
+            <h3>등록 지점</h3>
+            {adminStops.length ? <ul className="plain-list">{adminStops.map((stop) => <li key={stop.id}>
+              <form className="stack" onSubmit={(event) => { event.preventDefault(); void saveAdminStop(stop.id, new FormData(event.currentTarget)); }}>
+                <label className="field">지점 이름 <input name="name" defaultValue={stop.name} maxLength={80} required /></label>
+                <label className="field">종류 <select name="kind" defaultValue={stop.kind}><option value="GATE">승차 지점</option><option value="DESTINATION">목적지</option></select></label>
+                <label className="field">위도 <input name="lat" type="number" min={-90} max={90} step="any" defaultValue={stop.lat} required /></label>
+                <label className="field">경도 <input name="lng" type="number" min={-180} max={180} step="any" defaultValue={stop.lng} required /></label>
+                <label className="check"><input name="active" type="checkbox" defaultChecked={stop.active === 1} /> 활성화</label>
                 <button type="submit" disabled={actionBusy}>지점 저장</button>
               </form>
             </li>)}</ul> : <p>등록된 지점이 없습니다.</p>}
-            <h4>노선 추가</h4>
-            <form onSubmit={(event) => { event.preventDefault(); void saveAdminRoute(null, new FormData(event.currentTarget)); }}>
-              <label>승차 지점 <select name="originStopId" defaultValue="" required>
+            <h3>노선 추가</h3>
+            <form className="stack" onSubmit={(event) => { event.preventDefault(); void saveAdminRoute(null, new FormData(event.currentTarget)); }}>
+              <label className="field">승차 지점 <select name="originStopId" defaultValue="" required>
                 <option value="" disabled>승차 지점 선택</option>
                 {adminStops.filter((stop) => stop.kind === 'GATE' && stop.active === 1).map((stop) => <option key={stop.id} value={stop.id}>{stop.name}</option>)}
               </select></label>
-              <label>목적지 <select name="destinationStopId" defaultValue="" required>
+              <label className="field">목적지 <select name="destinationStopId" defaultValue="" required>
                 <option value="" disabled>목적지 선택</option>
                 {adminStops.filter((stop) => stop.kind === 'DESTINATION' && stop.active === 1).map((stop) => <option key={stop.id} value={stop.id}>{stop.name}</option>)}
               </select></label>
               <button type="submit" disabled={actionBusy || !adminStops.some((stop) => stop.kind === 'GATE' && stop.active === 1)
                 || !adminStops.some((stop) => stop.kind === 'DESTINATION' && stop.active === 1)}>노선 추가</button>
             </form>
-            <h4>등록 노선</h4>
-            {adminRoutes.length ? <ul>{adminRoutes.map((route) => <li key={route.id}>
-              <form onSubmit={(event) => { event.preventDefault(); void saveAdminRoute(route.id, new FormData(event.currentTarget)); }}>
+            <h3>등록 노선</h3>
+            {adminRoutes.length ? <ul className="plain-list">{adminRoutes.map((route) => <li key={route.id}>
+              <form className="stack" onSubmit={(event) => { event.preventDefault(); void saveAdminRoute(route.id, new FormData(event.currentTarget)); }}>
                 <p>{route.originName} → {route.destinationName} · {route.active === 1 ? '활성' : '비활성'}</p>
-                <label><input name="active" type="checkbox" defaultChecked={route.active === 1} /> 운행 검색에 표시</label>
+                <label className="check"><input name="active" type="checkbox" defaultChecked={route.active === 1} /> 운행 검색에 표시</label>
                 <button type="submit" disabled={actionBusy}>노선 상태 저장</button>
               </form>
             </li>)}</ul> : <p>등록된 노선이 없습니다.</p>}
           </section>
-          <section aria-labelledby="admin-student-reviews-title">
-            <h3 id="admin-student-reviews-title">학생 확인 대기열</h3>
-            {adminVerifications.length ? <ul>{adminVerifications.map((request) => <li key={request.id}>
+          <section className="card stack" aria-labelledby="admin-student-reviews-title">
+            <h2 id="admin-student-reviews-title">학생 확인 대기열</h2>
+            {adminVerifications.length ? <ul className="plain-list">{adminVerifications.map((request) => <li key={request.id}>
               <p>{request.nickname} · 학과 상태 {request.departmentStatus} · 학과 {request.departmentId ?? '미확인'}</p>
               <p>접수 {new Date(request.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</p>
-              <form onSubmit={(event) => { event.preventDefault(); void reviewAdminProfile('student', request.id, 'VERIFIED', new FormData(event.currentTarget)); }}>
-                <label>승인 유효기간 (한국 시간) <input name="validUntil" type="datetime-local" min={seoulDateTimeInput(Date.now())} required /></label>
+              <form className="stack" onSubmit={(event) => { event.preventDefault(); void reviewAdminProfile('student', request.id, 'VERIFIED', new FormData(event.currentTarget)); }}>
+                <label className="field">승인 유효기간 (한국 시간) <input name="validUntil" type="datetime-local" min={seoulDateTimeInput(Date.now())} required /></label>
                 <div className="actions">
                   <button type="submit" disabled={actionBusy}>학생 확인 승인</button>
                   <button type="button" disabled={actionBusy} onClick={() => void reviewAdminProfile('student', request.id, 'REJECTED')}>거절</button>
@@ -981,12 +1183,12 @@ function App() {
               </form>
             </li>)}</ul> : <p>대기 중인 학생 확인 요청이 없습니다.</p>}
           </section>
-          <section aria-labelledby="admin-driver-reviews-title">
-            <h3 id="admin-driver-reviews-title">운전자 차량 확인 대기열</h3>
-            {adminDriverProfiles.length ? <ul>{adminDriverProfiles.map((driver) => <li key={driver.userId}>
+          <section className="card stack" aria-labelledby="admin-driver-reviews-title">
+            <h2 id="admin-driver-reviews-title">운전자 차량 확인 대기열</h2>
+            {adminDriverProfiles.length ? <ul className="plain-list">{adminDriverProfiles.map((driver) => <li key={driver.userId}>
               <p>{driver.nickname} · {driver.vehicleModel} · {driver.vehicleColor} · 차량 식별 정보 {driver.vehicleIdentifier} · 동승 정원 {driver.passengerCapacity}명</p>
-              <form onSubmit={(event) => { event.preventDefault(); void reviewAdminProfile('driver', driver.userId, 'VERIFIED', new FormData(event.currentTarget)); }}>
-                <label>승인 유효기간 (한국 시간) <input name="validUntil" type="datetime-local" min={seoulDateTimeInput(Date.now())} required /></label>
+              <form className="stack" onSubmit={(event) => { event.preventDefault(); void reviewAdminProfile('driver', driver.userId, 'VERIFIED', new FormData(event.currentTarget)); }}>
+                <label className="field">승인 유효기간 (한국 시간) <input name="validUntil" type="datetime-local" min={seoulDateTimeInput(Date.now())} required /></label>
                 <div className="actions">
                   <button type="submit" disabled={actionBusy}>차량 확인 승인</button>
                   <button type="button" disabled={actionBusy} onClick={() => void reviewAdminProfile('driver', driver.userId, 'REJECTED')}>거절</button>
@@ -996,99 +1198,87 @@ function App() {
             <p>승인 유효기간은 운영자가 직접 정합니다. 실제 확인 절차와 기간은 학교 운영 기준이 확정되기 전까지 로컬 합성 데이터에만 적용됩니다.</p>
           </section>
         </>}
-        {profile.role === 'STUDENT' && <section aria-labelledby="blocked-users-title">
-          <h3 id="blocked-users-title">차단한 사용자</h3>
-          {blockedUsers.length ? <ul>{blockedUsers.map((user) => <li key={user.userId}>
-            {user.nickname} · {new Date(user.createdAt).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' })}{' '}
-            <button type="button" disabled={actionBusy} onClick={() => void unblockUser(user.userId)}>차단 해제</button>
-          </li>)}</ul> : <p>차단한 사용자가 없습니다.</p>}
-          <p>차단을 해제해도 종료된 요청이나 운행은 다시 열리지 않습니다.</p>
-        </section>}
-        {waitingPoint && profile.activeActivity?.role === (ridePage === 'DRIVER' ? 'DRIVER' : 'RIDER') && <section aria-labelledby="waiting-point-title">
-          <h3 id="waiting-point-title">선택한 승차 지점에서 대기</h3>
-          <p>대기 장소: <strong>{waitingPoint}</strong></p>
-          <p>실시간 위치를 수집하거나 서로의 좌표를 공유하지 않습니다. 운전자와 탑승자는 이 승차 지점에서 만나고, 현장에서 탑승 코드를 확인합니다. 앱은 도착 여부를 추적하거나 자동으로 판정하지 않습니다.</p>
-        </section>}
-        {ridePage === 'RIDER' && ridePosting && <section aria-labelledby="ride-posting-title">
-          <h3 id="ride-posting-title">운전자 선택 대기</h3>
-          <p>{ridePosting.originName} → {ridePosting.destinationName}</p>
-          <p>희망 출발 {new Date(ridePosting.desiredDepartureAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} · 출발 시각까지 운전자를 기다립니다.</p>
-          <p>운전자가 선택하면 탑승이 확정되고 차량 정보와 탑승 코드가 열립니다.</p>
-          <button type="button" disabled={actionBusy} onClick={() => void cancelRidePosting(ridePosting)}>탑승 희망 취소</button>
-        </section>}
-        {ridePage === 'RIDER' && canPostRide && <section aria-labelledby="request-ride-title">
-          <h3 id="request-ride-title">탑승 희망 등록</h3>
-          <p>승차 지점과 희망 시각을 올리면 승인된 운전자가 골라 탑승을 확정합니다.</p>
-          <form onSubmit={(event) => { event.preventDefault(); void createRidePosting(new FormData(event.currentTarget)); }}>
-            <label>대기할 승차 지점·목적지 <select name="routeId" value={searchRouteId} onChange={(event) => setSearchRouteId(event.currentTarget.value)} required>
-              <option value="" disabled>승차 지점과 목적지를 선택해 주세요</option>
-              {routes.map((route) => <option key={route.id} value={route.id}>{route.originName} → {route.destinationName}</option>)}
-            </select></label>
-            <label>희망 출발 시각 (한국 시간) <input name="desiredDepartureAt" type="datetime-local"
-              min={desiredDepartureMin} max={desiredDepartureMax}
-              defaultValue={seoulDateTimeInput(Date.now() + 5 * 60_000)} required /></label>
-            <label>성별 조건 <select name="genderFilter" defaultValue="ANY">
-              <option value="ANY">제한 없음</option>
-              {profile.gender !== 'UNDISCLOSED' && <><option value="MAN">남성</option><option value="WOMAN">여성</option><option value="SAME_AS_ME">나와 같음</option></>}
-            </select></label>
-            <label><input name="preferSameDepartment" type="checkbox" /> 같은 학과 우선</label>
-            <button type="submit" disabled={postingBusy || !routes.length}>탑승 희망 등록</button>
-          </form>
-          {!routes.length && <p>등록할 수 있는 노선이 없습니다.</p>}
-        </section>}
-        {ridePage === 'DRIVER' && profile.affiliation.status === 'VERIFIED' && <>
-          <h3>운전자 차량 등록</h3>
-          <p>차량 정보는 본인과 승인 운영자만 볼 수 있습니다. 등록만으로 승인이 되지 않으며, 승인 차량만 탑승 희망을 선택할 수 있습니다.</p>
-          <form action={(form) => { void updateDriverProfile(form); }}>
-            <label>차량 모델 <input name="vehicleModel" defaultValue={profile.driverProfile?.vehicleModel ?? ''} maxLength={80} required /></label>
-            <label>차량 색상 <input name="vehicleColor" defaultValue={profile.driverProfile?.vehicleColor ?? ''} maxLength={30} required /></label>
-            <label>차량 식별 정보 <input name="vehicleIdentifier" defaultValue={profile.driverProfile?.vehicleIdentifier ?? ''} maxLength={30} required /></label>
-            <label>동승 가능 정원 <select name="passengerCapacity" defaultValue={profile.driverProfile?.passengerCapacity ?? 1}>
-              {[1, 2, 3, 4].map((capacity) => <option key={capacity} value={capacity}>{capacity}명</option>)}
-            </select></label>
-            <button type="submit" disabled={!canRegisterDriver}>차량 정보 저장</button>
-          </form>
-        </>}
-        {ridePage === 'DRIVER' && <section aria-labelledby="ride-postings-list-title">
-          <h3 id="ride-postings-list-title">탑승 희망 선택</h3>
-          {!driverVerified && <p>차량 등록과 운영자 승인이 완료되면 탑승 희망을 볼 수 있습니다.</p>}
-          {driverVerified && !canSelectPosting && profile.activeActivity?.role === 'RIDER'
-            && <p>탑승자 활동이 끝난 뒤 탑승 희망을 선택할 수 있습니다.</p>}
-          {driverVerified && canSelectPosting && ridePostingList.length > 0
-            ? <ul aria-label="탑승 희망 목록">{ridePostingList.map((posting) => <li key={posting.id}>
-              <p>{posting.riderNickname} · {posting.originName} → {posting.destinationName}</p>
-              <p>희망 출발 {new Date(posting.desiredDepartureAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' })}
-                {posting.sameDepartment ? ' · 같은 학과' : ''}</p>
-              {!posting.conditionsCompatible && <p role="status">현재 운행 구성원의 성별 조건과 맞지 않습니다.</p>}
-              <button type="button" disabled={actionBusy || !posting.conditionsCompatible || !canSelectPosting}
-                onClick={() => void mutate(`/api/v1/ride-postings/${posting.id}/accept`, {}, '탑승 희망을 선택했습니다. 탑승이 확정됐습니다.')}>선택 및 수락</button>
-            </li>)}</ul>
-            : driverVerified && canSelectPosting && <p role="status">선택할 수 있는 탑승 희망이 없습니다.</p>}
-        </section>}
-        <section aria-labelledby="account-deletion-title">
-          <h3 id="account-deletion-title">계정 탈퇴</h3>
-          <p>탈퇴는 최근 로그인 후 5분 안에 요청해야 합니다. 진행 중 활동을 종료하고 프로필·로그인 식별 정보와 차량 정보를 제거합니다. 관련 운행·신고·동의·감사 기록과 D1 백업 사본은 즉시 삭제되지 않을 수 있으며 보관기간은 아직 확정되지 않았습니다.</p>
-          <button type="button" disabled={actionBusy} onClick={() => void deleteAccount()}>계정 탈퇴</button>
-        </section>
-        <button type="button" onClick={() => void logout()}>로그아웃</button>
-      </> : <>
-        <p>{import.meta.env.DEV
-          ? '학교 정보가 확인되지 않아 원격 Google 로그인을 사용할 수 없습니다. 로컬 개발은 준비된 합성 계정만 제공합니다.'
-          : import.meta.env.VITE_STAGING_TEST_API_ENABLED === 'true'
-            ? '임시 staging 테스트 중입니다. Google 계정 확인 후 지정된 두 계정만 앱 API를 사용할 수 있습니다.'
-            : import.meta.env.VITE_STAGING_AUTH_TEST_ONLY === 'true'
-              ? '현재 staging은 학교 Google 계정 확인 전용입니다. 로그인 결과만 보여주며 앱 계정·세션은 만들지 않고 나머지 API는 닫혀 있습니다.'
-              : '학교 Google 계정으로 로그인합니다. 현재 이메일 도메인과 Google Workspace 조직을 함께 확인합니다.'}</p>
-        {import.meta.env.DEV && <div className="actions">
-          <button type="button" onClick={() => void login('driver')}>가상 운전자</button>
-          <button type="button" onClick={() => void login('rider')}>가상 탑승자</button>
-          <button type="button" onClick={() => void login('pending')}>확인 대기 계정</button>
-          <button type="button" onClick={() => void login('admin')}>가상 운영자</button>
-        </div>}
-        <a href="/api/v1/auth/google/start">학교 Google 로그인</a>
       </>}
-    </section>
-  </main>;
+
+      {profile && student && tab === 'HISTORY' && <section className="stack" aria-labelledby="history-title">
+        <div className="stack">
+          <h1 id="history-title">이용 내역</h1>
+          <p className="lead">최근 동승 상대를 신고하거나 차단할 수 있어요.</p>
+        </div>
+        {reportableRequests.length ? <ul className="plain-list stack">{reportableRequests.map((item) => <li className="card stack" key={item.requestId}>
+          <div className="title-row">
+            <span className="person-row"><span className="avatar" aria-hidden="true">{item.otherNickname.slice(0, 1)}</span><span className="option-title">{item.otherNickname}</span></span>
+            <Badge tone={item.tripStatus === 'COMPLETED' ? 'success' : 'neutral'}>{tripStatusLabel(item.tripStatus)}</Badge>
+          </div>
+          <p className="hint">{dateLabel(item.endedAt)} · 요청 {requestStatusLabel(item.requestStatus)}</p>
+          <ReportForm label="신고하기" busy={actionBusy} onSubmit={(form) => void submitReport(item.requestId, form)} />
+          <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={() => void blockUser(item.otherUserId, item.otherNickname)}>이 사용자 차단</button>
+        </li>)}</ul> : <p className="empty">신고하거나 차단할 수 있는 최근 동승 내역이 없어요.</p>}
+      </section>}
+
+      {profile && tab === 'ME' && <section className="stack" aria-labelledby="me-title">
+        <div className="card profile">
+          <span className="avatar avatar-lg" aria-hidden="true">{profile.nickname.slice(0, 1)}</span>
+          <div className="stack">
+            <h1 id="me-title">{profile.nickname}</h1>
+            <p className="badges">
+              <Badge tone={okTone(profile.affiliation.status)}>{affiliationLabel(profile.affiliation.status)}</Badge>
+              <Badge tone={okTone(profile.department.status)}>{departmentLabel(profile.department.status)}</Badge>
+              {profile.driverProfile && <Badge tone={okTone(profile.driverProfile.verificationStatus)}>{vehicleLabel(profile.driverProfile.verificationStatus)}</Badge>}
+            </p>
+          </div>
+        </div>
+        {student && profile.affiliation.status !== 'VERIFIED' && <button type="button" className="btn btn-secondary" disabled={!canUseProfile} onClick={() => void requestVerification()}>학생 확인 요청</button>}
+        <section className="card stack" aria-labelledby="profile-form-title">
+          <h2 id="profile-form-title">프로필</h2>
+          <form className="stack" action={(form) => { void updateProfile(form); }}>
+            <label className="field">닉네임 <input name="nickname" defaultValue={profile.nickname} maxLength={30} required /></label>
+            <label className="field">성별 선택 <select name="gender" defaultValue={profile.gender}><option value="UNDISCLOSED">미공개</option><option value="MAN">남성</option><option value="WOMAN">여성</option><option value="NON_BINARY">논바이너리</option></select></label>
+            <button type="submit" className="btn btn-secondary" disabled={!canUseProfile}>프로필 저장</button>
+          </form>
+        </section>
+        {consentSection}
+        {student && profile.affiliation.status === 'VERIFIED' && <section className="card stack" aria-labelledby="vehicle-title">
+          <h2 id="vehicle-title">차량 정보</h2>
+          {vehicleForm}
+        </section>}
+        {student && <section className="card stack" aria-labelledby="blocked-users-title">
+          <h2 id="blocked-users-title">차단한 사용자</h2>
+          {blockedUsers.length ? <ul className="plain-list">{blockedUsers.map((user) => <li className="person-row" key={user.userId}>
+            <span className="grow">{user.nickname} <span className="hint">{new Date(user.createdAt).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' })}</span></span>
+            <button type="button" className="btn btn-text" disabled={actionBusy} onClick={() => void unblockUser(user.userId)}>차단 해제</button>
+          </li>)}</ul> : <p className="hint">차단한 사용자가 없습니다.</p>}
+          <p className="hint">차단을 해제해도 종료된 요청이나 운행은 다시 열리지 않습니다.</p>
+        </section>}
+        <button type="button" className="btn btn-secondary" onClick={() => void logout()}>로그아웃</button>
+        <section className="card stack" aria-labelledby="account-deletion-title">
+          <h2 id="account-deletion-title">계정 탈퇴</h2>
+          <p className="hint">탈퇴는 최근 로그인 후 5분 안에 요청해야 합니다. 진행 중 활동을 종료하고 프로필·로그인 식별 정보와 차량 정보를 제거합니다. 관련 운행·신고·동의·감사 기록과 D1 백업 사본은 즉시 삭제되지 않을 수 있으며 보관기간은 아직 확정되지 않았습니다.</p>
+          <button type="button" className="btn btn-danger-text" disabled={actionBusy} onClick={() => void deleteAccount()}>계정 탈퇴</button>
+        </section>
+      </section>}
+    </main>
+
+    {confirmPosting && <div className="sheet-backdrop" onClick={() => setConfirmPostingId(null)}>
+      <div className="sheet stack" role="dialog" aria-modal="true" aria-labelledby="confirm-posting-title"
+        onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') setConfirmPostingId(null); }}>
+        <h2 id="confirm-posting-title">이 학생을 태울까요?</h2>
+        <div className="inset">
+          <p className="option-title">{timeLabel(confirmPosting.desiredDepartureAt)} · {confirmPosting.originName} → {confirmPosting.destinationName}</p>
+          <p className="hint">{confirmPosting.riderNickname} {confirmPosting.sameDepartment && <Badge tone="coral">같은 학과</Badge>}</p>
+        </div>
+        <p className="hint">선택하면 바로 탑승이 확정돼요. 승차 지점에서 탑승 코드를 확인해 주세요.</p>
+        <button type="button" className="btn btn-primary btn-lg" autoFocus disabled={actionBusy} onClick={() => {
+          const id = confirmPosting.id;
+          setConfirmPostingId(null);
+          void mutate(`/api/v1/ride-postings/${id}/accept`, {}, '탑승 희망을 선택했습니다. 탑승이 확정됐습니다.');
+        }}>태우기</button>
+        <button type="button" className="btn btn-secondary" onClick={() => setConfirmPostingId(null)}>돌아가기</button>
+      </div>
+    </div>}
+
+    <footer className="footer"><p role="status">{status}</p></footer>
+  </div>;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

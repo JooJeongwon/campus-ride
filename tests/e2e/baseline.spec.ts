@@ -1,15 +1,34 @@
 import { expect, test } from '@playwright/test';
 
+type Page = import('@playwright/test').Page;
+
+// 약관·개인정보 확인란은 '내 정보' 탭에 항상 있다. 확인한 뒤 홈으로 돌아온다.
+async function acceptConsents(page: Page) {
+  await page.getByRole('button', { name: '내 정보' }).click();
+  for (const label of [/서비스 이용 약관/, /개인정보 처리방침 확인/]) {
+    const checkbox = page.getByRole('checkbox', { name: label });
+    if (!await checkbox.isChecked()) await checkbox.check();
+  }
+  await page.getByRole('button', { name: '홈', exact: true }).click();
+}
+
+// 승차 지점 카드와 출발 시각을 골라 탑승 희망을 올린다.
+async function postRideWish(page: Page, departure: string) {
+  await page.getByRole('radio', { name: /AI공학관/ }).check();
+  await page.getByText('직접 입력', { exact: true }).click();
+  await page.getByLabel('희망 출발 시각 (한국 시간)', { exact: true }).fill(departure);
+  await page.getByRole('button', { name: '탑승 희망 올리기' }).click();
+}
+
 async function loginDriverWithTrip(page: import('@playwright/test').Page) {
   await page.goto('/onboarding');
   await page.getByRole('button', { name: '가상 운전자' }).click();
-  await expect(page.getByText(/학생 확인: VERIFIED/)).toBeVisible();
-  const terms = page.getByRole('checkbox', { name: /서비스 이용 약관/ });
-  const privacy = page.getByRole('checkbox', { name: /개인정보 처리방침 확인/ });
-  if (!await terms.isChecked()) await terms.check();
-  if (!await privacy.isChecked()) await privacy.check();
+  await page.getByRole('button', { name: '내 정보' }).click();
+  await expect(page.getByText('학생 확인 완료')).toBeVisible();
+  await acceptConsents(page);
   await page.getByRole('button', { name: '운전자 페이지' }).click();
-  const activeOpen = await page.getByText('상태: OPEN', { exact: true }).isVisible().catch(() => false);
+  await expect(page.getByRole('heading', { name: '누구를 태울까요?' })).toBeVisible();
+  const activeOpen = await page.locator('section[aria-labelledby="active-trip-title"]').getByText('모집 중', { exact: true }).isVisible().catch(() => false);
   const created = !activeOpen;
   if (created) {
     const result = await page.evaluate(async () => {
@@ -49,7 +68,8 @@ test('direct SPA navigation reaches the same-origin Worker and D1', async ({ pag
 test('onboarding requires separate current terms and privacy consent', async ({ page }) => {
   await page.goto('/onboarding');
   await page.getByRole('button', { name: '확인 대기 계정' }).click();
-  await expect(page.getByText(/학생 확인: PENDING/)).toBeVisible();
+  await page.getByRole('button', { name: '내 정보' }).click();
+  await expect(page.getByText('학생 확인 대기')).toBeVisible();
   await expect(page.getByText(/로컬 개발용 확인입니다/).first()).toBeVisible();
 
   const terms = page.getByRole('checkbox', { name: /서비스 이용 약관/ });
@@ -75,22 +95,19 @@ test('onboarding requires separate current terms and privacy consent', async ({ 
 test('a verified student can submit vehicle details for review', async ({ page }) => {
   await page.goto('/onboarding');
   await page.getByRole('button', { name: '가상 탑승자' }).click();
-  const terms = page.getByRole('checkbox', { name: /서비스 이용 약관/ });
-    const privacy = page.getByRole('checkbox', { name: /개인정보 처리방침 확인/ });
-  if (!await terms.isChecked()) await terms.check();
-  if (!await privacy.isChecked()) await privacy.check();
-  await expect(page.getByRole('heading', { name: '탑승 희망 등록' })).toBeVisible();
+  await acceptConsents(page);
+  await expect(page.getByRole('heading', { name: '어디서 탈까요?' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '운전자 차량 등록' })).not.toBeVisible();
   await page.getByRole('button', { name: '운전자 페이지' }).click();
-  await expect(page.getByRole('heading', { name: '운전자 페이지' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '탑승 희망 등록' })).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: '누구를 태울까요?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '어디서 탈까요?' })).not.toBeVisible();
   await page.getByRole('textbox', { name: '차량 모델' }).fill('합성 하이브리드');
   await page.getByRole('textbox', { name: '차량 색상' }).fill('은색');
   await page.getByRole('textbox', { name: '차량 식별 정보' }).fill('SYNTHETIC-E2E');
   await page.getByLabel('동승 가능 정원').selectOption('2');
   await page.getByRole('button', { name: '차량 정보 저장' }).click();
   await expect(page.getByText('차량 정보를 저장했습니다. 승인된 차량만 탑승 희망을 선택할 수 있습니다.')).toBeVisible();
-  await expect(page.getByText('차량 확인: PENDING')).toBeVisible();
+  await expect(page.getByText('차량 승인 대기').first()).toBeVisible();
 });
 
 test('a driver can read their active trip from the server after login', async ({ page }) => {
@@ -106,22 +123,17 @@ test('a driver can read their active trip from the server after login', async ({
 test('a passenger can post and cancel a ride request', async ({ page }) => {
   await page.goto('/onboarding');
   await page.getByRole('button', { name: '가상 탑승자' }).click();
-  const terms = page.getByRole('checkbox', { name: /서비스 이용 약관/ });
-  const privacy = page.getByRole('checkbox', { name: /개인정보 처리방침 확인/ });
-  if (!await terms.isChecked()) await terms.check();
-  if (!await privacy.isChecked()) await privacy.check();
+  await acceptConsents(page);
   await page.getByRole('button', { name: '탑승자 페이지' }).click();
-  await page.getByRole('combobox', { name: '대기할 승차 지점·목적지' }).selectOption({ label: 'AI공학관 → 가상 캠퍼스' });
   const departure = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(Date.now() + 5 * 60_000)).replace(' ', 'T');
-  await page.getByLabel('희망 출발 시각 (한국 시간)', { exact: true }).fill(departure);
-  await page.getByRole('button', { name: '탑승 희망 등록' }).click();
-  await expect(page.getByRole('heading', { name: '운전자 선택 대기' })).toBeVisible();
+  await postRideWish(page, departure);
+  await expect(page.getByRole('heading', { name: '운전자를 기다리는 중이에요' })).toBeVisible();
   await page.getByRole('button', { name: '탑승 희망 취소' }).click();
   await expect(page.getByText('탑승 희망 등록을 취소했습니다.')).toBeVisible();
-  await expect(page.getByRole('heading', { name: '탑승 희망 등록' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '어디서 탈까요?' })).toBeVisible();
 });
 
 test('driver and rider complete the fixed pickup workflow without GPS sharing', async ({ page, browser, request }) => {
@@ -132,13 +144,6 @@ test('driver and rider complete the fixed pickup workflow without GPS sharing', 
   let postingCreated = false;
   let requestCreated = false;
 
-  const acceptRequiredConsents = async (target: import('@playwright/test').Page) => {
-    for (const label of [/서비스 이용 약관/, /개인정보 처리방침 확인/]) {
-      const checkbox = target.getByRole('checkbox', { name: label });
-      if (!await checkbox.isChecked()) await checkbox.check();
-    }
-  };
-
   try {
     await loginDriverWithTrip(page);
     await page.getByRole('button', { name: '운전자 페이지' }).click();
@@ -146,35 +151,33 @@ test('driver and rider complete the fixed pickup workflow without GPS sharing', 
     await expect(activeTrip).toBeVisible();
     await page.getByRole('button', { name: '운행 취소' }).click();
     await expect(page.getByText('운행을 취소했습니다.')).toBeVisible();
-    await expect(page.getByRole('heading', { name: '탑승 희망 선택' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '누구를 태울까요?' })).toBeVisible();
 
     await riderPage.goto('/onboarding');
     await riderPage.getByRole('button', { name: '가상 탑승자' }).click();
-    await acceptRequiredConsents(riderPage);
+    await acceptConsents(riderPage);
     await riderPage.getByRole('button', { name: '탑승자 페이지' }).click();
-    const riderRoute = riderPage.getByRole('combobox', { name: '대기할 승차 지점·목적지' });
-    await expect(riderRoute).toBeVisible();
-    await expect(riderRoute.locator('option')).toHaveCount(4);
-    const pickupOptions = await riderRoute.locator('option').allTextContents();
+    const pickupOptions = riderPage.getByRole('group', { name: '승차 지점' }).getByRole('radio');
+    await expect(pickupOptions).toHaveCount(3);
     for (const stop of ['AI공학관', '중앙도서관', '반도체대학']) {
-      expect(pickupOptions.some((label) => label.startsWith(stop + ' →'))).toBe(true);
+      await expect(riderPage.getByRole('radio', { name: new RegExp('^' + stop) })).toBeVisible();
     }
-    expect(pickupOptions.filter((label) => label.includes(' → '))).toHaveLength(3);
-    await riderRoute.selectOption({ label: 'AI공학관 → 가상 캠퍼스' });
     const departureAt = Math.ceil((Date.now() + 30_000) / 60_000) * 60_000;
     const desiredDeparture = new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
       hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
     }).format(new Date(departureAt)).replace(' ', 'T');
-    await riderPage.getByLabel('희망 출발 시각 (한국 시간)', { exact: true }).fill(desiredDeparture);
-    await riderPage.getByRole('button', { name: '탑승 희망 등록' }).click();
+    await postRideWish(riderPage, desiredDeparture);
     postingCreated = true;
-    await expect(riderPage.getByRole('heading', { name: '운전자 선택 대기' })).toBeVisible();
+    await expect(riderPage.getByRole('heading', { name: '운전자를 기다리는 중이에요' })).toBeVisible();
     await expect(riderPage.getByText(/실시간 위치를 수집하거나 서로의 좌표를 공유하지 않습니다/)).not.toBeVisible();
 
-    const ridePosting = page.getByRole('listitem').filter({ hasText: 'AI공학관 → 가상 캠퍼스' });
+    const ridePosting = page.getByRole('list', { name: '탑승 희망 목록' }).getByRole('listitem').filter({ hasText: 'AI공학관' });
     await expect(ridePosting).toBeVisible({ timeout: 20_000 });
-    await ridePosting.getByRole('button', { name: '선택 및 수락' }).click();
+    await ridePosting.getByRole('button', { name: '태우기' }).click();
+    const confirmSheet = page.getByRole('dialog', { name: '이 학생을 태울까요?' });
+    await expect(confirmSheet).toContainText('AI공학관 → 가상 캠퍼스');
+    await confirmSheet.getByRole('button', { name: '태우기' }).click();
     await expect(page.getByText('탑승 희망을 선택했습니다. 탑승이 확정됐습니다.')).toBeVisible();
     tripCreated = true;
     const tripId = (await page.locator('section[aria-labelledby="active-trip-title"] code').textContent())?.trim() ?? '';
@@ -183,11 +186,11 @@ test('driver and rider complete the fixed pickup workflow without GPS sharing', 
     const actualDepartureAt = (tripData as { data: { departureAt: number } }).data.departureAt;
 
     requestCreated = true;
-    await expect(riderPage.getByRole('heading', { name: '내 탑승 요청' })).toBeVisible();
-    await expect(riderPage.getByRole('heading', { name: '선택한 승차 지점에서 대기' })).toBeVisible();
-    await expect(riderPage.getByText(/대기 장소: AI공학관/)).toBeVisible();
+    // 탑승자 화면은 5초마다 서버 상태를 새로 확인한다. 확인 주기 한 번을 넉넉히 기다린다.
+    await expect(riderPage.getByRole('heading', { name: '내 탑승 요청' })).toBeVisible({ timeout: 12_000 });
+    await expect(riderPage.getByRole('heading', { name: 'AI공학관에서 만나요' })).toBeVisible();
     await expect(riderPage.getByText(/실시간 위치를 수집하거나 서로의 좌표를 공유하지 않습니다/)).toBeVisible();
-    await expect(riderPage.getByText(/상태 ACCEPTED/)).toBeVisible();
+    await expect(riderPage.locator('section[aria-labelledby="active-request-title"]').getByText('탑승 확정', { exact: true })).toBeVisible();
     await riderPage.getByRole('button', { name: '탑승 코드 발급' }).click();
     const boardingCode = riderPage.locator('section[aria-labelledby="active-request-title"] strong');
     await expect(boardingCode).toBeVisible();
