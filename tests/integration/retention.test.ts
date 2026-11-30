@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { expect, it } from 'vitest';
-import { cleanupExpiredData } from '../../src/worker/jobs/cleanup';
+import { cleanupExpiredData, runScheduledCleanup } from '../../src/worker/jobs/cleanup';
 
 const ownerId = '20000000-0000-4000-8000-000000000001';
 const recipientId = '20000000-0000-4000-8000-000000000002';
@@ -18,6 +18,9 @@ it('applies location, consent, audit, and deleted-account retention cutoffs', as
   const recentAuditId = crypto.randomUUID();
   const oldUserId = crypto.randomUUID();
   const recentUserId = crypto.randomUUID();
+  const oldVerificationId = crypto.randomUUID();
+  const recentVerificationId = crypto.randomUUID();
+  const pendingVerificationId = crypto.randomUUID();
   const oldDeleteEventId = crypto.randomUUID();
   const recentDeleteEventId = crypto.randomUUID();
   const archivedDriverId = crypto.randomUUID();
@@ -61,6 +64,14 @@ it('applies location, consent, audit, and deleted-account retention cutoffs', as
       env.DB.prepare(`INSERT INTO audit_events
         (id,actor_id,event_type,resource_type,resource_id,safe_metadata_json,created_at)
         VALUES(?,?,'RETENTION_TEST','test','recent','{}',?)`).bind(recentAuditId, ownerId, now - 300 * day),
+      env.DB.prepare(`INSERT INTO student_verifications
+        (id,user_id,method,outcome,verified_at,valid_until)
+        VALUES(?,?,'AUTHORIZED_ROSTER','VERIFIED',?,?)`).bind(oldVerificationId, ownerId, now - 500 * day, now - 400 * day),
+      env.DB.prepare(`INSERT INTO student_verifications
+        (id,user_id,method,outcome,verified_at,valid_until)
+        VALUES(?,?,'AUTHORIZED_ROSTER','VERIFIED',?,?)`).bind(recentVerificationId, ownerId, now - 300 * day, now - 200 * day),
+      env.DB.prepare(`INSERT INTO student_verifications (id,user_id,method,outcome)
+        VALUES(?,?,'MANUAL_REVIEW','PENDING')`).bind(pendingVerificationId, ownerId),
     ]);
     await addDeletedUser(oldUserId, oldDeleteEventId, now - 400 * day);
     await addDeletedUser(recentUserId, recentDeleteEventId, now - 300 * day);
@@ -95,6 +106,9 @@ it('applies location, consent, audit, and deleted-account retention cutoffs', as
     expect(await env.DB.prepare('SELECT id FROM consents WHERE id=?').bind(recentConsentId).first()).not.toBeNull();
     expect(await env.DB.prepare('SELECT id FROM audit_events WHERE id=?').bind(oldAuditId).first()).toBeNull();
     expect(await env.DB.prepare('SELECT id FROM audit_events WHERE id=?').bind(recentAuditId).first()).not.toBeNull();
+    expect(await env.DB.prepare('SELECT id FROM student_verifications WHERE id=?').bind(oldVerificationId).first()).toBeNull();
+    expect(await env.DB.prepare('SELECT id FROM student_verifications WHERE id=?').bind(recentVerificationId).first()).not.toBeNull();
+    expect(await env.DB.prepare('SELECT id FROM student_verifications WHERE id=?').bind(pendingVerificationId).first()).not.toBeNull();
     expect(await env.DB.prepare('SELECT id FROM users WHERE id=?').bind(oldUserId).first()).toBeNull();
     expect(await env.DB.prepare('SELECT id FROM users WHERE id=?').bind(recentUserId).first()).not.toBeNull();
     expect(await env.DB.prepare('SELECT id FROM trips WHERE id=?').bind(archivedTripId).first()).toBeNull();
@@ -103,6 +117,8 @@ it('applies location, consent, audit, and deleted-account retention cutoffs', as
       env.DB.prepare('DELETE FROM location_disclosure_records WHERE id IN (?,?)').bind(oldDisclosureId, recentDisclosureId),
       env.DB.prepare('DELETE FROM location_access_records WHERE id IN (?,?)').bind(oldAccessId, recentAccessId),
       env.DB.prepare('DELETE FROM consents WHERE id IN (?,?)').bind(oldConsentId, recentConsentId),
+      env.DB.prepare('DELETE FROM student_verifications WHERE id IN (?,?,?)')
+        .bind(oldVerificationId, recentVerificationId, pendingVerificationId),
       env.DB.prepare('DELETE FROM audit_events WHERE id IN (?,?,?,?)').bind(oldAuditId, recentAuditId, oldDeleteEventId, recentDeleteEventId),
       env.DB.prepare('DELETE FROM trips WHERE id=?').bind(archivedTripId),
       env.DB.prepare('DELETE FROM driver_profiles WHERE user_id=?').bind(archivedDriverId),
@@ -110,5 +126,29 @@ it('applies location, consent, audit, and deleted-account retention cutoffs', as
       env.DB.prepare('DELETE FROM users WHERE id=?').bind(archivedDriverId),
       env.DB.prepare('DELETE FROM users WHERE id IN (?,?)').bind(oldUserId, recentUserId),
     ]);
+  }
+});
+
+it('retains erasure tombstones for eight days then removes them', async () => {
+  const now = Date.now();
+  const expiredId = crypto.randomUUID();
+  const recentId = crypto.randomUUID();
+  const userId = crypto.randomUUID();
+  const commandId = crypto.randomUUID();
+  await env.ERASURE_DB.batch([
+    env.ERASURE_DB.prepare(`INSERT INTO erasure_tombstones
+      (event_id,command_id,user_id,event_type,occurred_at,status) VALUES(?,?,?,'USER_DELETED',?,'COMMITTED')`)
+      .bind(expiredId, commandId, userId, now - 9 * day),
+    env.ERASURE_DB.prepare(`INSERT INTO erasure_tombstones
+      (event_id,command_id,user_id,event_type,occurred_at,status) VALUES(?,?,?,'USER_DELETED',?,'PENDING')`)
+      .bind(recentId, crypto.randomUUID(), crypto.randomUUID(), now - 7 * day),
+  ]);
+
+  try {
+    await runScheduledCleanup(env.DB, now, env.ERASURE_DB);
+    expect(await env.ERASURE_DB.prepare('SELECT event_id FROM erasure_tombstones WHERE event_id=?').bind(expiredId).first()).toBeNull();
+    expect(await env.ERASURE_DB.prepare('SELECT event_id FROM erasure_tombstones WHERE event_id=?').bind(recentId).first()).not.toBeNull();
+  } finally {
+    await env.ERASURE_DB.prepare('DELETE FROM erasure_tombstones WHERE event_id IN (?,?)').bind(expiredId, recentId).run();
   }
 });

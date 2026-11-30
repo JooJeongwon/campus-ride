@@ -102,8 +102,17 @@ it('requires a recent session and pseudonymizes the account while ending active 
     .bind(driverId).first<{ count: number }>())?.count).toBe(2);
   expect((await env.DB.prepare(`SELECT vehicle_identifier AS identifier FROM driver_profiles WHERE user_id=?`)
     .bind(driverId).first<{ identifier: string }>())?.identifier).toBe('삭제됨');
-  expect((await env.DB.prepare(`SELECT COUNT(*) AS count FROM audit_events WHERE actor_id=? AND event_type='USER_DELETED'`)
-    .bind(driverId).first<{ count: number }>())?.count).toBe(1);
+  const deletionEvent = await env.DB.prepare(`SELECT id,command_id AS commandId,created_at AS occurredAt FROM audit_events
+    WHERE actor_id=? AND event_type='USER_DELETED'`).bind(driverId).first<{
+      id: string; commandId: string; occurredAt: number;
+    }>();
+  expect(deletionEvent).not.toBeNull();
+  expect(await env.ERASURE_DB.prepare(`SELECT event_id AS eventId,command_id AS commandId,user_id AS userId,
+      event_type AS eventType,occurred_at AS occurredAt,status FROM erasure_tombstones WHERE event_id=?`)
+    .bind(deletionEvent!.id).first()).toEqual({
+      eventId: deletionEvent!.id, commandId: deletionEvent!.commandId, userId: driverId,
+      eventType: 'USER_DELETED', occurredAt: deletionEvent!.occurredAt, status: 'COMMITTED',
+    });
   expect((await env.DB.prepare('SELECT COUNT(*) AS count FROM user_blocks WHERE blocker_id=? OR blocked_id=?')
     .bind(driverId, driverId).first<{ count: number }>())?.count).toBe(0);
   expect((await env.DB.prepare(`SELECT recipient_nickname FROM location_disclosure_records WHERE owner_user_id=? AND request_id=?`)

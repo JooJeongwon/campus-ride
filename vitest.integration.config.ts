@@ -6,6 +6,7 @@ export default defineConfig({
     wrangler: { configPath: './wrangler.jsonc' },
     miniflare: { bindings: {
       TEST_MIGRATIONS: await readD1Migrations('./migrations'),
+      TEST_ERASURE_MIGRATIONS: await readD1Migrations('./migrations/erasure-ledger'),
       TEST_SEED: await readD1Migrations('./fixtures'),
     } },
   })],

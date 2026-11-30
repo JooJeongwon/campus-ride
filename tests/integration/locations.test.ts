@@ -60,3 +60,21 @@ it('offers the three fixed pickup points and keeps live location collection disa
   expect((await env.DB.prepare('SELECT COUNT(*) AS count FROM latest_locations')
     .first<{ count: number }>())?.count).toBe(0);
 });
+
+it('records location consent revocation in the erasure ledger', async () => {
+  const login = await request('/api/v1/auth/dev', { method: 'POST', body: { identity: 'pending' } });
+  const cookie = login.headers.get('Set-Cookie')!.split(';', 1)[0];
+  const profile = await request('/api/v1/me', { cookie });
+  const csrf = (await profile.json() as { data: { csrfToken: string } }).data.csrfToken;
+  const userId = '20000000-0000-4000-8000-000000000003';
+  const revoked = await request('/api/v1/me/consents', {
+    method: 'POST', cookie, csrf,
+    body: { kind: 'LOCATION_COLLECTION', policyVersion: 'local-location-v1', granted: false },
+  });
+
+  expect(revoked.status).toBe(200);
+  expect(await env.ERASURE_DB.prepare(`SELECT user_id AS userId,event_type AS eventType,status FROM erasure_tombstones
+    WHERE user_id=? ORDER BY occurred_at DESC LIMIT 1`).bind(userId).first()).toEqual({
+      userId, eventType: 'LOCATION_COLLECTION_REVOKED', status: 'COMMITTED',
+    });
+});

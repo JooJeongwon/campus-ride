@@ -18,6 +18,12 @@
 			"database_name": "campus-ride-local",
 			"database_id": "local-only",
 			"migrations_dir": "migrations"
+		},
+		{
+			"binding": "ERASURE_DB",
+			"database_name": "campus-ride-erasure-local",
+			"database_id": "local-erasure-only",
+			"migrations_dir": "migrations/erasure-ledger"
 		}
 	],
 	"triggers": {
@@ -53,15 +59,24 @@
 	"env": {
 		"staging": {
 			"name": "campus-ride-staging",
-			"workers_dev": true,
+			"workers_dev": false,
 			"preview_urls": false,
+			"routes": [
+				{ "pattern": "ride.jwjoo.com", "custom_domain": true }
+			],
 			"triggers": { "crons": ["*/5 * * * *"] },
 			"d1_databases": [
 				{
 					"binding": "DB",
-					"database_name": "campus-ride-staging",
-					"database_id": "3fce8300-91d5-4773-ab53-c16d07c002f3",
+					"database_name": "campus-ride-production",
+					"database_id": "fa4b5c84-e431-48ad-8522-ed63abad4fc9",
 					"migrations_dir": "migrations"
+				},
+				{
+					"binding": "ERASURE_DB",
+					"database_name": "campus-ride-erasure-ledger",
+					"database_id": "17c4e08f-f6c1-4333-a5f1-9c4a16368f6c",
+					"migrations_dir": "migrations/erasure-ledger"
 				}
 			],
 			"observability": {
@@ -76,39 +91,25 @@
 			},
 			"vars": {
 				"APP_ENV": "staging",
-				"APP_ORIGIN": "https://campus-ride-staging.jwjoo0512.workers.dev",
-				"SCHOOL_CONFIG_READY": "false",
+				"APP_ORIGIN": "https://ride.jwjoo.com",
+				"SCHOOL_CONFIG_READY": "true",
 				"ALLOW_DEV_AUTH": "false",
-				"STAGING_AUTH_TEST_ONLY": "true",
+				"STAGING_AUTH_TEST_ONLY": "false",
 				"STAGING_TEST_API_ENABLED": "false",
 				"SCHOOL_ID": "gachon-university",
 				"CAMPUS_ID": "gachon-global-campus",
 				"ALLOWED_EMAIL_DOMAINS": "gachon.ac.kr",
 				"ALLOWED_HOSTED_DOMAINS": "gachon.ac.kr",
 				"STUDENT_VERIFICATION_MODE": "SCHOOL_ASSERTION",
-				"GOOGLE_CLIENT_ID": "944954288449-jts5t0tness3si2jsld0hd2dm9p0gesp.apps.googleusercontent.com"
-			}
-		},
-		"production": {
-			"name": "campus-ride-production",
-			"workers_dev": false,
-			"preview_urls": false,
-			"d1_databases": [],
-			"observability": {
-				"enabled": true,
-				"head_sampling_rate": 1,
-				"redact_query_string": true,
-				"logs": {
-					"enabled": true,
-					"invocation_logs": false,
-					"persist": true
-				}
-			},
-			"vars": {
-				"APP_ENV": "production",
-				"APP_ORIGIN": "https://production.invalid",
-				"SCHOOL_CONFIG_READY": "false",
-				"ALLOW_DEV_AUTH": "false"
+				"GOOGLE_CLIENT_ID": "944954288449-jts5t0tness3si2jsld0hd2dm9p0gesp.apps.googleusercontent.com",
+				"POLICY_TERMS_VERSION": "2.0",
+				"POLICY_TERMS_URL": "https://ride.jwjoo.com/policies/terms",
+				"POLICY_PRIVACY_VERSION": "2.0",
+				"POLICY_PRIVACY_URL": "https://ride.jwjoo.com/policies/privacy",
+				"POLICY_LOCATION_COLLECTION_VERSION": "2.0",
+				"POLICY_LOCATION_COLLECTION_URL": "https://ride.jwjoo.com/policies/location-collection",
+				"POLICY_LOCATION_SHARING_VERSION": "2.0",
+				"POLICY_LOCATION_SHARING_URL": "https://ride.jwjoo.com/policies/location-sharing"
 			}
 		}
 	}

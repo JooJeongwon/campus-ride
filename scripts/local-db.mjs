@@ -10,7 +10,8 @@ if (!['seed', 'reset'].includes(operation) || process.argv.length !== 3) {
 }
 if (operation === 'reset') {
   rmSync(new URL('../.wrangler/state/v3/d1/', import.meta.url), { recursive: true, force: true });
-  const result = spawnSync(process.execPath, [wrangler, 'd1', 'migrations', 'apply', 'DB', '--local'], { cwd: root, stdio: 'inherit' });
+  const migrate = fileURLToPath(new URL('./migrate.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [migrate, 'local'], { cwd: root, stdio: 'inherit' });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 }

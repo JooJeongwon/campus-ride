@@ -17,6 +17,13 @@ import { consentSchema, devLoginSchema, driverProfileDecisionSchema, driverProfi
 import { runScheduledCleanup } from './jobs/cleanup';
 
 const app = new Hono<AppEnv>();
+
+async function commitErasureEvent(db: D1Database, eventId: string) {
+  const result = await db.prepare("UPDATE erasure_tombstones SET status='COMMITTED' WHERE event_id=? AND status='PENDING'")
+    .bind(eventId).run();
+  if (result.meta.changes !== 1) throw new Error('ERASURE_LEDGER_COMMIT_FAILED');
+}
+
 app.use('*', secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"],
@@ -62,6 +69,7 @@ app.use('/api/*', bodyLimit({
 
 app.get('/api/v1/health', async (c) => {
   await c.env.DB.prepare('SELECT 1 FROM users LIMIT 1').all();
+  await c.env.ERASURE_DB.prepare('SELECT 1 FROM erasure_tombstones LIMIT 1').all();
   return c.json({ data: { status: 'ok' }, meta: { requestId: c.get('requestId') } });
 });
 
@@ -224,10 +232,16 @@ app.delete('/api/v1/me', async (c) => {
     return c.json({ error: { code: 'REAUTH_REQUIRED', message: '보안을 위해 최근에 다시 로그인한 뒤 탈퇴해 주세요.' }, meta: { requestId: c.get('requestId') } }, 403);
   }
   try {
+    const eventId = crypto.randomUUID();
+    const commandId = crypto.randomUUID();
+    await c.env.ERASURE_DB.prepare(`INSERT INTO erasure_tombstones
+      (event_id,command_id,user_id,event_type,occurred_at) VALUES(?,?,?,'USER_DELETED',?)`)
+      .bind(eventId, commandId, result.session.userId, now).run();
     await c.env.DB.prepare(`INSERT INTO audit_events
       (id,actor_id,event_type,resource_type,resource_id,command_id,safe_metadata_json,created_at)
       VALUES(?,?,'USER_DELETED','user',?,?,'{}',?)`)
-      .bind(crypto.randomUUID(), result.session.userId, result.session.userId, crypto.randomUUID(), now).run();
+      .bind(eventId, result.session.userId, result.session.userId, commandId, now).run();
+    await commitErasureEvent(c.env.ERASURE_DB, eventId);
   } catch {
     return c.json({ error: { code: 'SERVICE_TEMPORARILY_UNAVAILABLE', message: '탈퇴를 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.' }, meta: { requestId: c.get('requestId') } }, 503);
   }
@@ -325,6 +339,14 @@ app.post('/api/v1/me/consents', async (c) => {
           VALUES(?,?,?,?,?)`).bind(crypto.randomUUID(), result.session.userId, input.data.kind, policy.version, now),
       ]);
     } else {
+      let erasureEventId: string | undefined;
+      if (input.data.kind.startsWith('LOCATION_')) {
+        erasureEventId = crypto.randomUUID();
+        await c.env.ERASURE_DB.prepare(`INSERT INTO erasure_tombstones
+          (event_id,command_id,user_id,event_type,occurred_at) VALUES(?,?,?,?,?)`)
+          .bind(erasureEventId, crypto.randomUUID(), result.session.userId,
+            `${input.data.kind}_REVOKED`, now).run();
+      }
       const statements = [
         c.env.DB.prepare('UPDATE consents SET revoked_at=? WHERE user_id=? AND kind=? AND revoked_at IS NULL')
           .bind(now, result.session.userId, input.data.kind),
@@ -343,6 +365,7 @@ app.post('/api/v1/me/consents', async (c) => {
         ] : []),
       ];
       await c.env.DB.batch(statements);
+      if (erasureEventId) await commitErasureEvent(c.env.ERASURE_DB, erasureEventId);
     }
   } catch {
     return c.json({ error: { code: 'SERVICE_TEMPORARILY_UNAVAILABLE', message: '동의 상태를 저장하지 못했습니다.' }, meta: { requestId: c.get('requestId') } }, 503);
@@ -513,6 +536,6 @@ app.onError((_, c) => c.json({ error: { code: 'SERVICE_TEMPORARILY_UNAVAILABLE',
 
 export default Object.assign(app, {
   scheduled(controller: ScheduledController, env: Bindings, ctx: ExecutionContext) {
-    ctx.waitUntil(runScheduledCleanup(env.DB, controller.scheduledTime));
+    ctx.waitUntil(runScheduledCleanup(env.DB, controller.scheduledTime, env.ERASURE_DB));
   },
 });

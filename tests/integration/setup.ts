@@ -8,6 +8,7 @@ declare global {
   namespace Cloudflare {
     interface Env extends Bindings {
       TEST_MIGRATIONS: D1Migration[];
+      TEST_ERASURE_MIGRATIONS: D1Migration[];
       TEST_SEED: D1Migration[];
     }
     interface GlobalProps {
@@ -17,4 +18,5 @@ declare global {
 }
 
 await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+await applyD1Migrations(env.ERASURE_DB, env.TEST_ERASURE_MIGRATIONS, 'test_erasure_migrations');
 await applyD1Migrations(env.DB, env.TEST_SEED, 'test_seed_migrations');

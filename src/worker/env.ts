@@ -186,6 +186,7 @@ export const environmentSchema = z.object({
 
 export type Bindings = z.infer<typeof environmentSchema> & {
   DB: D1Database;
+  ERASURE_DB: D1Database;
   ASSETS: Fetcher;
 };
 

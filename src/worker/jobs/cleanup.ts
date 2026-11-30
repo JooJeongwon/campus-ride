@@ -4,7 +4,7 @@ const BATCH_LIMIT = 100;
 const TRIP_LIMIT = 20;
 const SYSTEM_TIMEOUT_MS = 90 * 60_000;
 const DAY_MS = 86_400_000;
-export type CleanupStage = 'EXPIRE_STUDENTS' | 'EXPIRE_REQUESTS' | 'EXPIRE_RIDE_POSTINGS' | 'ABORT_TIMED_OUT_TRIPS' | 'EXPIRE_TRIPS' | 'DELETE_EXPIRED_ROWS';
+export type CleanupStage = 'EXPIRE_STUDENTS' | 'EXPIRE_REQUESTS' | 'EXPIRE_RIDE_POSTINGS' | 'ABORT_TIMED_OUT_TRIPS' | 'EXPIRE_TRIPS' | 'DELETE_EXPIRED_ROWS' | 'DELETE_ERASURE_TOMBSTONES';
 
 async function deleteExpiredRows(db: D1Database, table: string, key: string, where: string, now: number) {
   const rows = await db.prepare(`SELECT ${key} AS id FROM ${table} WHERE ${where} LIMIT ${BATCH_LIMIT}`)
@@ -233,6 +233,7 @@ export async function cleanupExpiredData(db: D1Database, now = Date.now(), onSta
     deleteExpiredRows(db, 'location_disclosure_records', 'id', 'COALESCE(position_delivered_at,requested_at,provided_at)<=?', sixCalendarMonthsBefore(now)),
     deleteExpiredRows(db, 'location_access_records', 'id', 'accessed_at<=?', oneYearAgo),
     deleteExpiredRows(db, 'consents', 'id', 'revoked_at IS NOT NULL AND revoked_at<=?', oneYearAgo),
+    deleteExpiredRows(db, 'student_verifications', 'id', "outcome<>'PENDING' AND COALESCE(valid_until,verified_at)<=?", oneYearAgo),
     deleteExpiredRows(db, 'sessions', 'token_hash', '(expires_at<=? OR revoked_at IS NOT NULL)', now),
     deleteExpiredRows(db, 'oauth_states', 'state_hash', '(expires_at<=? OR consumed_at IS NOT NULL)', now),
     deleteExpiredRows(db, 'idempotency_keys', 'rowid', 'expires_at<=?', now),
@@ -268,7 +269,7 @@ function oneCalendarYearBefore(timestamp: number) {
   return cutoff.getTime();
 }
 
-export async function runScheduledCleanup(db: D1Database, scheduledTime: number) {
+export async function runScheduledCleanup(db: D1Database, scheduledTime: number, erasureDb?: D1Database) {
   const startedAt = Date.now();
   const scheduledDelayMs = Math.max(0, startedAt - scheduledTime);
   let firstFailureStage: CleanupStage | undefined;
@@ -277,6 +278,11 @@ export async function runScheduledCleanup(db: D1Database, scheduledTime: number)
     try {
       // Every phase is bounded and conditional, so one full rerun is safe after an ambiguous D1 failure.
       await cleanupExpiredData(db, Date.now(), (currentStage) => { stage = currentStage; });
+      if (erasureDb) {
+        stage = 'DELETE_ERASURE_TOMBSTONES';
+        const expired = await deleteExpiredRows(erasureDb, 'erasure_tombstones', 'event_id', 'occurred_at<=?', Date.now() - 8 * DAY_MS);
+        if (expired) await expired.run();
+      }
       const result = {
         event: 'scheduled_cleanup',
         outcome: firstFailureStage ? 'RECOVERED' : 'SUCCEEDED',

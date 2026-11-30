@@ -1,6 +1,6 @@
 # 교내 동승 매칭 웹앱 — Architecture
 
-문서 버전: 0.9 · 기준일: 2026-10-31 · 상태: 2026-10-31 사용자 결정으로 실시간 위치 공유를 중단하고 등록 승차 지점을 선택해 기다리는 흐름으로 변경했다. 브라우저 Geolocation을 호출하지 않고 Worker 위치 라우트와 지도 SDK 런타임을 제거했으며 지도 SDK CSP 허용도 없다. 위치정보법 분류·신고와 고정 지점 선택의 법적 취급은 미확정이며 법률 준수·면제 판단이 아니다. 구형 위치 테이블·migration 및 local/staging/복구 사본의 정리 여부는 미완료다. 학교 공식 승인·책임자 지정, 국외처리 상세, 외부 권한대장·복구 훈련도 미완료다. staging 일반 API는 기본 auth-only로 차단한다. 사용자 요청 시 허용목록에 등록한 두 계정만, 최대 4시간 동안 쓰는 임시 staging API test mode를 별도로 제공하며 현재 기본 설정은 비활성이다.
+문서 버전: 0.9 · 기준일: 2026-10-31 · 현재 배포(2026-12-01): 단일 Worker `campus-ride-staging`이 `ride.jwjoo.com`에서 동작한다. Worker 앱 환경은 `staging`, SCHOOL_CONFIG_READY는 true, 개발 인증과 임시 테스트 API는 false다. 기존 staging D1 대신 새 `campus-ride-production` 및 `campus-ride-erasure-ledger`를 사용한다. Google OAuth 앱은 External/Testing이며 일반 사용자 로그인을 아직 열지 않았다. 새 DB에 실제 정류장/노선이 없어 매칭 이용은 준비되지 않았다. 브라우저 Geolocation·위치 API·지도 SDK는 제거돼 있고 위치 API는 404다. 고정 승차 지점 법적 분류, 국외처리 상세, 백업 사본 파기 적합성과 복구 훈련은 미완료다.
 
 제품 범위는 [Project.md](Project.md), 작업 순서는 [Roadmap.md](Roadmap.md), 에이전트 지침은 [AGENTS.md](AGENTS.md)를 따른다. 탑승자가 활성 노선과 희망 시각을 게시하고, 승인 운전자가 골라 수락하면 기존 운행·탑승 상태 머신으로 전환한다. 만남은 선택한 승차 지점에서 기다리고 탑승 코드로 확인한다. legacy 위치 테이블·migration과 데이터 보존·삭제 검토는 남아 있지만 위치 API 및 지도 런타임은 제거했다. 현재 런타임 동작은 §8, 과거 구현 기록은 §21~22를 참고한다.
 
