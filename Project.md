@@ -1,6 +1,6 @@
 # 교내 동승 매칭 웹앱 — Project
 
-문서 버전: 0.9 · 작성일: 2026-10-31 · 현재 상태(2026-12-01): 단일 Worker `campus-ride-staging`을 `ride.jwjoo.com`에 배포했다. 현재 앱 환경은 staging이며 학교 도메인과 서명된 Workspace `hd`가 모두 `gachon.ac.kr`인 Google 계정만 서버에서 받는다. 공개 정책은 v2.0이며 GPS·실시간 좌표 기능은 없다. OAuth 앱은 아직 External/Testing 상태라 일반 Gachon 계정 공개 로그인은 확인되지 않았다. 서비스 DB에는 노선·지점 자료가 아직 없어 실제 매칭은 이용할 수 없다. 모바일·부하·복구 훈련은 미완료다.
+문서 버전: 0.9 · 작성일: 2026-10-31 · 현재 상태(2026-12-01): 단일 Worker `campus-ride-staging`을 `ride.jwjoo.com`에 배포했다. 앱 환경은 staging이며 학교 도메인과 서명된 Workspace `hd`가 모두 `gachon.ac.kr`인 Google 계정만 서버에서 받는다. 공개 정책은 v2.0이며 GPS·실시간 좌표 기능은 없다. Google OAuth 앱은 External/Production 단계로 게시했다. Google 계정 사용자가 동의 화면에 접근할 수 있지만, Worker가 Gachon Workspace 도메인을 검증한다. 게시 후 실제 OAuth callback과 세션 생성은 아직 검증하지 않았다. 서비스 DB에는 노선·지점 자료가 없어 실제 매칭은 이용할 수 없다. 모바일·부하·복구 훈련은 미완료다.
 
 ## 1. 목표와 범위
 

@@ -1,6 +1,6 @@
 # 교내 동승 매칭 웹앱 — Roadmap
 
-작성일: 2026-10-31 · 현재 상태(2026-12-01): **기존 단일 Worker `campus-ride-staging`을 `ride.jwjoo.com`에 배포했고 별도 Worker는 만들지 않았다. `APP_ENV=staging`, `SCHOOL_CONFIG_READY=true`, 개발 인증과 임시 테스트 API는 꺼져 있다. 새 서비스 D1·삭제 표식 D1에 migration 0021/0001을 적용했고 v2.0 정책을 배포했다. OAuth 앱은 External/Testing 상태라 일반 Gachon 사용자의 로그인은 게시 전이다. 새 서비스 DB는 비어 있고 실제 노선·지점이 없다. 사용자는 학교 운영 승인을 받았다고 알렸으나 범위·공식 위임은 증빙 확인 전이다. 기존 시험 D1의 2개 계정과 관련 자료는 분리 보존 중이다. 위치 API는 404이며 모바일·부하·복구 훈련과 위치/국외·백업 법률 검토가 미완료다.**
+작성일: 2026-10-31 · 현재 상태(2026-12-01): **기존 단일 Worker `campus-ride-staging`을 `ride.jwjoo.com`에 배포했고 별도 Worker는 만들지 않았다. `APP_ENV=staging`, `SCHOOL_CONFIG_READY=true`, 개발 인증과 임시 테스트 API는 꺼져 있다. 새 서비스 D1·삭제 표식 D1에 migration 0021/0001을 적용했고 v2.0 정책을 배포했다. Google OAuth 앱은 External/Production 단계로 게시했다. Google 계정 사용자가 동의 화면에 접근할 수 있지만 Worker는 `gachon.ac.kr` 이메일과 서명된 Workspace `hd`를 확인한다. 게시 후 실제 callback·세션 생성은 미검증이다. 새 서비스 DB는 비어 있고 실제 노선·지점이 없다. 사용자는 학교 운영 승인을 받았다고 알렸으나 범위·공식 위임은 증빙 확인 전이다. 기존 시험 D1의 2개 계정과 관련 자료는 분리 보존 중이다. 위치 API는 404이며 모바일·부하·복구 훈련과 위치/국외·백업 법률 검토가 미완료다.**
 
 이 문서는 [Project.md](Project.md)의 요구사항을 [Architecture.md](Architecture.md)의 구조로 구현하기 위한 순서다. [AGENTS.md](AGENTS.md)의 검증·보안·작업 규칙을 적용한다. 일정과 담당자는 팀 구성 후 정하며 아래 체크박스는 실제 완료 전까지 체크하지 않는다.
 
@@ -66,11 +66,11 @@
 
 - [x] 로그인 전용 Google Cloud 프로젝트 `campus-ride-gachon`을 현재 연결된 Google 계정에 생성한다. 기존 무관 프로젝트는 재사용하지 않는다.
 - [x] Google Auth Platform에 앱과 staging Web application client를 생성한다. audience는 `External`; 요청 scope는 현재 코드의 `openid email profile`만 사용한다. Support email은 동의 화면에 표시되므로 운영자가 선택한다.
-- [x] staging client의 Authorized redirect URI를 `https://campus-ride-staging.jwjoo0512.workers.dev/api/v1/auth/google/callback`으로 등록한다. 이 서버 처리 흐름은 Authorized JavaScript origins를 사용하지 않는다. Production client는 별도로 출시 전 만든다.
+- [x] 기존 OAuth Web client에 `https://ride.jwjoo.com/api/v1/auth/google/callback`을 Authorized redirect URI로 추가했다. 기존 workers.dev callback도 보존했다. 이 server-side 흐름은 Authorized JavaScript origins를 사용하지 않으며, 별도 production client/Worker는 만들지 않는다.
 - [x] Client ID를 `wrangler.jsonc`의 staging vars에 저장한다.
 - [x] Client Secret을 Cloudflare의 `GOOGLE_CLIENT_SECRET` secret binding으로 저장한다. 잘못된 `GOOGLE_CLIENT_SECRE` binding은 올바른 이름으로 교체했다.
 
-Google Auth Platform 콘솔: [campus-ride-gachon](https://console.cloud.google.com/auth/overview?project=campus-ride-gachon). 현재 요청 scope만 사용하면 Google의 External/Testing test-user 제한 예외가 적용되며, 앱 서버의 `gachon.ac.kr` + Workspace `hd` 검증이 실제 접근 제한이다. [Google App Audience 안내](https://support.google.com/cloud/answer/15549945?hl=en)
+Google Auth Platform 콘솔: [campus-ride-gachon](https://console.cloud.google.com/auth/overview?project=campus-ride-gachon). 앱은 2026-12-01 External/Production으로 게시했다. Google 계정 사용자는 OAuth 동의 화면에 접근할 수 있고, 앱 서버는 `gachon.ac.kr` 이메일 도메인과 Workspace `hd`를 모두 검증해 서비스 접근을 제한한다. 앱은 현재 `openid email profile`만 요청한다. 게시 후 실제 callback과 세션 생성은 아직 검증하지 않았다. [Google App Audience 안내](https://support.google.com/cloud/answer/15549945?hl=en)
 - [x] Authorization Code, state·nonce·브라우저 바인딩, PKCE와 ID token claim/JWKS 서명 검증 구현. 합성 provider를 통한 Workers 회귀 통과; 실제 Google provider 시험은 대기.
 - [x] 검증된 `hd`와 이메일 도메인 allowlist를 서버에서 검사.
 - [x] 세션 해시 저장·HttpOnly 쿠키·로그아웃·유휴/절대 만료·CSRF/Origin 검증 구현.
@@ -86,7 +86,7 @@ Google Auth Platform 콘솔: [campus-ride-gachon](https://console.cloud.google.c
 
 **완료 기준:** AC-01·AC-02를 통과하고, Gachon OIDC 인증 계정은 동의 완료 후 즉시 학생 기능을 사용할 수 있다. 학과 후보 추출과 검증된 학과가 화면/DB에서 구분된다.
 
-구현 진척: [Architecture §15](Architecture.md)의 인증·Google 계정 기반 자동 자격 부여·버전형 약관/개인정보 동의 경로와 합성 provider 회귀 검증을 작성했다. Google client/secret·실제 Workspace `hd`·캠퍼스·정책 URL/내용·운영자 계정이 미제공이어서 원격 접근은 계속 닫혀 있다.
+구현 진척(2026-12-01): [Architecture §15](Architecture.md)의 인증 경로를 배포했다. Google OAuth app은 External/Production이고 새 callback URL이 등록됐다. OAuth 시작 요청은 Google로 302 이동한다. 실제 계정 callback·세션 생성은 아직 검증하지 않았다. 서버는 `gachon.ac.kr` 이메일과 Workspace `hd`를 확인하고 일반 API는 활성 상태지만, 운영 노선·지점 데이터가 없어 매칭은 사용할 수 없다.
 
 2026-10-28 추가: 가천대학교 OIDC 검증에 성공하면 `SCHOOL_ASSERTION` 확인 기록과 7일짜리 `VERIFIED` 자격을 D1 batch로 함께 저장하고, 재인증 때 갱신하도록 구현했다. 자격 만료 뒤 늦은 재인증은 기존 운행/요청 정리 후 자격을 갱신한다. 비가천 이메일 assertion은 D1 trigger에서 거절한다. 단위 24개, Workers/D1 통합 47개, lint, typecheck, build가 통과했다. 실제 Google 계정·staging은 아직 검증하지 않았다.
 
@@ -220,7 +220,7 @@ Google Auth Platform 콘솔: [campus-ride-gachon](https://console.cloud.google.c
 - [x] 네 v2.0 정책 페이지를 배포하고 저장·삭제 표식·복구 순서를 운영 문서와 코드에 맞췄다.
 - [x] 새 서비스 DB에 migration 0021까지, 삭제 표식 DB에 migration 0001을 적용했다. 신규 서비스 DB에는 이용자 자료나 운영 노선이 없다.
 - [x] `/`, 네 정책 URL, health API와 위치 API 404, OAuth 시작 302를 원격에서 확인했다.
-- [ ] Google External OAuth 앱을 Testing에서 Production으로 게시한다. 게시하면 `gachon.ac.kr` Workspace 사용자 범위에 로그인 권한이 열리므로 action-time 확인이 필요하다.
+- [x] Google External OAuth 앱을 Testing에서 Production 단계로 게시했다. Google 계정 사용자는 동의 화면에 접근할 수 있으며, Worker의 `gachon.ac.kr` 이메일 및 Workspace `hd` 검증이 서비스 접근을 제한한다. 게시 후 실제 callback·세션 생성은 미검증이다.
 - [ ] 테스트 계정 2개 이상으로 로그인→요청→수락→선택 지점에서 대기→코드→출발→완료를 검증한다.
 - [ ] 다인 탑승, 같은 학과/다른 학과, 성별 제한, 노쇼, 운행 중단을 확인한다.
 - [ ] 마지막 좌석 경쟁·멱등 재시도·권한 철회·ID 추측 공격의 통합 회귀를 통과한다.
