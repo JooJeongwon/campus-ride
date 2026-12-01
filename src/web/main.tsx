@@ -439,7 +439,7 @@ function App() {
     if (revision === profileRevision.current) setMessage('합성 계정으로 로그인했습니다. 실제 학교 계정은 사용하지 않습니다.');
   }
   async function updateProfile(form: FormData) {
-    if (!profile) return;
+    if (!profile || consentBusy) return;
     if (!profile.requiredConsents.TERMS.accepted || !profile.requiredConsents.PRIVACY.accepted) {
       setMessage('필수 안내에 먼저 동의해 주세요.');
       return;
@@ -450,9 +450,11 @@ function App() {
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': profile.csrfToken },
       body: JSON.stringify(input),
     });
-    setMessage(response.ok ? '프로필을 저장했습니다.' : '활동 중인지 확인하고 다시 시도해 주세요.');
     if (response.ok) {
       await refreshMe();
+      setMessage('프로필을 저장했습니다.');
+    } else {
+      setMessage('활동 중인지 확인하고 다시 시도해 주세요.');
     }
   }
   async function requestVerification() {
@@ -1300,7 +1302,7 @@ function App() {
                 <label className="field">성별 선택 <select name="gender" defaultValue={profile.gender}><option value="UNDISCLOSED">미공개</option><option value="MAN">남성</option><option value="WOMAN">여성</option><option value="NON_BINARY">논바이너리</option></select></label>
               </div>
               <p className="hint">성별은 성별 조건이 있는 탑승 희망에만 쓰입니다.</p>
-              <div><button type="submit" className="btn btn-primary" disabled={!canUseProfile}>프로필 저장</button></div>
+              <div><button type="submit" className="btn btn-primary" disabled={!canUseProfile || consentBusy}>프로필 저장</button></div>
             </form>
           </section>
           {consentSection}
