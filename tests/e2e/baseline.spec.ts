@@ -56,7 +56,7 @@ async function loginDriverWithTrip(page: import('@playwright/test').Page) {
 
 test('direct SPA navigation reaches the same-origin Worker and D1', async ({ page, request }) => {
   await page.goto('/onboarding');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('함께 올라가는');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('로그인하면');
   await expect(page.getByRole('status')).toHaveText('로컬 Worker · D1 연결 정상');
   const protectedResponse = await request.get('/api/v1/me');
   expect(protectedResponse.status()).toBe(401);
@@ -187,12 +187,11 @@ test('driver and rider complete the fixed pickup workflow without GPS sharing', 
 
     requestCreated = true;
     // 탑승자 화면은 5초마다 서버 상태를 새로 확인한다. 확인 주기 한 번을 넉넉히 기다린다.
-    await expect(riderPage.getByRole('heading', { name: '내 탑승 요청' })).toBeVisible({ timeout: 12_000 });
-    await expect(riderPage.getByRole('heading', { name: 'AI공학관에서 만나요' })).toBeVisible();
-    await expect(riderPage.getByText(/실시간 위치를 수집하거나 서로의 좌표를 공유하지 않습니다/)).toBeVisible();
-    await expect(riderPage.locator('section[aria-labelledby="active-request-title"]').getByText('탑승 확정', { exact: true })).toBeVisible();
+    await expect(riderPage.getByRole('heading', { name: '운전자가 수락했어요.' })).toBeVisible({ timeout: 12_000 });
+    await expect(riderPage.getByText('선택한 승차 지점에서 만나 탑승 코드를 확인해 주세요.')).toBeVisible();
+    await expect(riderPage.getByText('선택한 승차 지점에서 만나 주세요. 실제 차량 위치는 표시되지 않습니다.')).toBeVisible();
     await riderPage.getByRole('button', { name: '탑승 코드 발급' }).click();
-    const boardingCode = riderPage.locator('section[aria-labelledby="active-request-title"] strong');
+    const boardingCode = riderPage.locator('section[aria-labelledby="active-request-title"] strong.code');
     await expect(boardingCode).toBeVisible();
     const code = (await boardingCode.textContent())?.trim() ?? '';
     expect(code).toMatch(/^\d{6}$/);
