@@ -48,22 +48,6 @@ export function NumberedSteps({ items, row = false }: { items: Array<[string, st
   </ol>;
 }
 
-/** 탑승자 진행 화면의 차량·도착 정보. 서버 응답의 activeRequest.live 값이 있으면 그 값을 쓴다. */
-export type LiveTripInfo = {
-  etaMinutes: number;
-  driverRating: number;
-  vehicle: { model: string; color: string; identifier: string };
-  remainingSeats: number;
-};
-
-/** 서버가 값을 보내기 전까지 쓰는 예시 값. */
-export const LIVE_TRIP_SAMPLE: LiveTripInfo = {
-  etaMinutes: 3,
-  driverRating: 4.9,
-  vehicle: { model: '현대 아반떼', color: '흰색', identifier: '12가 3456' },
-  remainingSeats: 2,
-};
-
 export const RIDER_STEPS = ['희망 등록', '운전자 선택', '탑승 확인', '도착'];
 
 const seoulTime = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: '2-digit' });
