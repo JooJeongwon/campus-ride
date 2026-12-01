@@ -1144,8 +1144,8 @@ function App() {
               </div>}
               <details className="trip-id">
                 <summary>운행 번호</summary>
-                <p><code>{activeRequest.tripId}</code></p>
-                <button type="button" className="btn btn-text" onClick={() => void navigator.clipboard.writeText(activeRequest.tripId)
+                <p><code>{profile.activeTrip!.id}</code></p>
+                <button type="button" className="btn btn-text" onClick={() => void navigator.clipboard.writeText(profile.activeTrip!.id)
                   .then(() => setMessage('운행 ID를 복사했습니다.')).catch(() => setMessage('운행 ID를 직접 복사해 주세요.'))}>운행 ID 복사</button>
               </details>
             </section>
