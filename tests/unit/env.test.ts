@@ -90,7 +90,7 @@ it('limits temporary staging API access to exactly two Gachon accounts until exp
 it('blocks production deployment before any remote call', () => {
   const result = spawnSync(process.execPath, ['scripts/check-deploy.mjs', 'production'], { encoding: 'utf8' });
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain('배포 차단');
+  expect(result.stderr).toContain('별도 production Worker는 사용하지 않습니다.');
 });
 
 it('does not accept remote flags in the local seed helper', () => {
