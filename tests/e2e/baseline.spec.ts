@@ -187,10 +187,10 @@ test('driver and rider complete the fixed pickup workflow without GPS sharing', 
 
     requestCreated = true;
     // 탑승자 화면은 5초마다 서버 상태를 새로 확인한다. 확인 주기 한 번을 넉넉히 기다린다.
-    await expect(riderPage.getByRole('heading', { name: '차량이 곧 도착해요.' })).toBeVisible({ timeout: 12_000 });
-    await expect(riderPage.getByText('차량이 AI공학관 앞 정차 구역으로 오고 있어요.')).toBeVisible();
+    await expect(riderPage.getByRole('heading', { name: '운전자가 수락했어요.' })).toBeVisible({ timeout: 12_000 });
+    await expect(riderPage.getByText('선택한 승차 지점에서 만나 탑승 코드를 확인해 주세요.')).toBeVisible();
     await expect(riderPage.locator('section[aria-labelledby="active-request-title"]').getByText('차량 접근 중', { exact: true })).toBeVisible();
-    await riderPage.getByRole('button', { name: '탑승 완료' }).click();
+    await riderPage.getByRole('button', { name: '탑승 코드 발급' }).click();
     const boardingCode = riderPage.locator('section[aria-labelledby="active-request-title"] strong.code');
     await expect(boardingCode).toBeVisible();
     const code = (await boardingCode.textContent())?.trim() ?? '';
