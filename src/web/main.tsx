@@ -8,10 +8,9 @@ import { ridePostingCreateSchema } from '../shared/trips';
 import seatArt from './assets/seat.jpg';
 import liveMap from './assets/live-map.jpg';
 import {
-  Badge, Brand, Icon, LIVE_TRIP_SAMPLE, Ladybug, NumberedSteps, ReportForm, RIDER_STEPS, Stepper, affiliationLabel, dateLabel, departmentLabel, okTone,
+  Badge, Brand, Icon, Ladybug, NumberedSteps, ReportForm, RIDER_STEPS, Stepper, affiliationLabel, dateLabel, departmentLabel, okTone,
   reportStatusLabel, requestStatusLabel, timeLabel, tripStatusLabel, vehicleLabel,
 } from './ui';
-import type { LiveTripInfo } from './ui';
 import './style.css';
 
 function seoulDateTimeInput(timestamp: number) {
@@ -31,7 +30,7 @@ type Profile = {
   driverProfile: { vehicleModel: string; vehicleColor: string; vehicleIdentifier: string; passengerCapacity: number; verificationStatus: string; verifiedUntil: number | null; checkedAt: number | null } | null;
   activeActivity: { role: 'DRIVER' | 'RIDER'; tripId: string | null; requestId: string | null } | null;
   activeTrip: { id: string; routeId: string; originName: string; destinationName: string; departureAt: number; expiresAt: number; seatCapacity: number; remainingSeats: number; genderFilter: string; preferSameDepartment: number; status: string; version: number } | null;
-  activeRequest: { id: string; tripId: string; tripStatus: string; desiredDepartureAt: number; status: string; expiresAt: number; acceptedAt: number | null; boardedAt: number | null; version: number; driverId: string; driverNickname: string; originName: string; destinationName: string; live?: Partial<LiveTripInfo> } | null;
+  activeRequest: { id: string; tripId: string; tripStatus: string; desiredDepartureAt: number; status: string; expiresAt: number; acceptedAt: number | null; boardedAt: number | null; version: number; driverId: string; driverNickname: string; originName: string; destinationName: string } | null;
   requiredConsents: Record<ConsentKind, ConsentState>;
   csrfToken: string;
 };
@@ -779,7 +778,7 @@ function App() {
   const visiblePostings = postingFilter && postingOrigins.includes(postingFilter)
     ? ridePostingList.filter((posting) => posting.originName === postingFilter) : ridePostingList;
   const confirmPosting = ridePostingList.find((posting) => posting.id === confirmPostingId) ?? null;
-  const LIVE_STEPS = ['매칭 완료', '차량 이동 중', '탑승'];
+  const LIVE_STEPS = ['요청 등록', '운전자 수락', '탑승 확인'];
   const tabs = student ? (['HOME', 'HISTORY', 'ME'] as const) : (['HOME', 'ME'] as const);
   const tabLabel = { HOME: '홈', HISTORY: '이용 내역', ME: '내 정보' } as const;
   const genderLabel = { ANY: '제한 없음', SAME_AS_ME: '나와 같은 성별', MAN: '남성', WOMAN: '여성' } as const;
@@ -907,27 +906,27 @@ function App() {
         {student && ridePage === 'RIDER' && activeRequest && (() => {
           const stage = activeRequest.status === 'BOARDED' ? 2 : activeRequest.status === 'ACCEPTED' ? 1 : 0;
           const code = boardingCodes[activeRequest.id];
-          const live = { ...LIVE_TRIP_SAMPLE, ...activeRequest.live };
-          const canCancel = ['REQUESTED', 'ACCEPTED'].includes(activeRequest.status);
-          const title = stage === 1 ? '차량이 곧 도착해요.' : requestTitle;
+                    const canCancel = ['REQUESTED', 'ACCEPTED'].includes(activeRequest.status);
+          const title = stage === 1 ? '운전자가 수락했어요.' : requestTitle;
           return <section className="live" aria-labelledby="active-request-title">
             <div className="live-head">
-              <p className="live-over">LIVE TRIP · {String(stage + 1).padStart(2, '0')} / {String(RIDER_STEPS.length).padStart(2, '0')}</p>
+              <p className="live-over">LIVE TRIP · {String(stage + 1).padStart(2, '0')} / {String(LIVE_STEPS.length).padStart(2, '0')}</p>
               <h1 id="active-request-title">{title}</h1>
-              <p className="live-lead">{stage === 1 ? '기사님의 이동 경로와 만나는 장소를 확인해 주세요.'
-                : stage === 2 ? (activeRequest.tripStatus === 'IN_PROGRESS' ? '운행 중입니다. 도착하면 운전자가 운행을 마칩니다.' : '운전자가 곧 출발합니다.')
-                  : '운전자가 수락하면 탑승 코드를 받을 수 있습니다.'}</p>
+              <p className="live-lead">{stage === 0 ? '운전자의 수락을 기다리고 있어요.'
+                : stage === 1 ? '선택한 승차 지점에서 만나 탑승 코드를 확인해 주세요.'
+                  : activeRequest.tripStatus === 'IN_PROGRESS' ? '운행 중입니다. 도착하면 운전자가 운행을 마칩니다.'
+                    : '탑승이 확인됐습니다. 운전자의 안내에 따라 출발을 기다려 주세요.'}</p>
             </div>
-            <div className="live-map"><img src={liveMap} alt={`${activeRequest.originName}으로 오는 차량 경로`} /></div>
+            <div className="live-map"><img src={liveMap} alt="캠퍼스 안내 그림이며 실시간 차량 위치는 표시하지 않습니다." /><p className="hint">선택한 승차 지점에서 만나 주세요. 실제 차량 위치는 표시되지 않습니다.</p></div>
             <div className="live-card">
               <div className="live-card-top">
-                <span className={`live-status s${stage}`}>{stage === 1 ? '차량 접근 중' : requestStatusLabel(activeRequest.status)}</span>
+                <span className={`live-status s${stage}`}>{requestStatusLabel(activeRequest.status)}</span>
                 <span className="live-id">이동 번호 #TM{activeRequest.id.replace(/[^0-9]/g, '').slice(-4).padStart(4, '0')}</span>
               </div>
               <div className="live-eta">
-                <p className="live-eta-label">예상 도착</p>
-                <p className="live-eta-value"><strong>{live.etaMinutes}</strong><span>분</span></p>
-                <p className="live-eta-sub">차량이 {activeRequest.originName} 앞 정차 구역으로 오고 있어요.</p>
+                <p className="live-eta-label">승차 지점</p>
+                <p className="live-eta-value"><strong>{activeRequest.originName}</strong></p>
+                <p className="live-eta-sub">희망 출발 {timeLabel(activeRequest.desiredDepartureAt)} · 목적지 {activeRequest.destinationName}</p>
               </div>
               <div className="live-progress" aria-label="진행 단계">
                 <div className="live-bar"><span style={{ width: `${[28, 62, 100][stage]}%` }} /></div>
@@ -944,15 +943,9 @@ function App() {
                 <div className="live-person">
                   <span className="live-avatar" aria-hidden="true">{activeRequest.driverNickname.slice(0, 1)}</span>
                   <span className="grow"><span className="live-name">{activeRequest.driverNickname}</span><span className="live-role">드라이버</span>
-                    <span className="live-sub">재학생 인증 완료 · ★ {live.driverRating.toFixed(1)}</span></span>
+                    <span className="live-sub">학교 Google 계정 확인</span></span>
                   {stage > 0 && <span className="live-check" aria-label="확정"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6"
                     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span>}
-                </div>
-                <div className="live-person">
-                  <span className="live-car" aria-hidden="true">🚘</span>
-                  <span className="grow"><span className="live-name">{live.vehicle.model}</span>
-                    <span className="live-sub">{live.vehicle.color} · {live.vehicle.identifier}</span></span>
-                  <span className="live-seats">남은 좌석 {live.remainingSeats}</span>
                 </div>
                 {activePeers.filter((peer) => peer.userId !== activeRequest.driverId).map((peer) => <div className="live-person" key={peer.userId}>
                   <span className="live-avatar soft" aria-hidden="true">{peer.nickname.slice(0, 1)}</span>
@@ -963,7 +956,7 @@ function App() {
               <div className="live-actions">
                 <button type="button" className="btn live-btn-ghost" onClick={() => setMessage('메시지 기능은 준비 중이에요.')}>메시지 보내기</button>
                 {activeRequest.status === 'ACCEPTED' && !code && <button type="button" className="btn live-btn-main" disabled={actionBusy}
-                  onClick={() => void issueBoardingCode(activeRequest.id)}>탑승 완료<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  onClick={() => void issueBoardingCode(activeRequest.id)}>탑승 코드 발급<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6" /></svg></button>}
               </div>
               <div className="live-more">
@@ -1151,8 +1144,8 @@ function App() {
               </div>}
               <details className="trip-id">
                 <summary>운행 번호</summary>
-                <p><code>{profile.activeTrip.id}</code></p>
-                <button type="button" className="btn btn-text" onClick={() => void navigator.clipboard.writeText(profile.activeTrip!.id)
+                <p><code>{activeRequest.tripId}</code></p>
+                <button type="button" className="btn btn-text" onClick={() => void navigator.clipboard.writeText(activeRequest.tripId)
                   .then(() => setMessage('운행 ID를 복사했습니다.')).catch(() => setMessage('운행 ID를 직접 복사해 주세요.'))}>운행 ID 복사</button>
               </details>
             </section>
